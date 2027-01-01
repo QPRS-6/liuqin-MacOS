@@ -1,5 +1,7 @@
 # UniXNU-liuqin (Xiaomi Pad 6 Pro)
 
+> **mac001 状态提示**：本文件是上游 UniXNU-liuqin（iPadOS 27.0.1 / 12 GB）设备仓库说明，其硬件表不代表 mac001 路线。mac001 当前状态见仓库根 `README.md`、`AGENTS.md` 与 `docs/STATUS.md`；VPU2 / VideoToolbox 的实际状态见 `docs/VIDEO-mac001.md`。
+
 Official **UniXNU Format 2** device repository for **Xiaomi Pad 6 Pro** (`liuqin`, Qualcomm SM8475 / Snapdragon 8+ Gen 1, 12GB + 512GB) running **standalone iPadOS 27.0.1 (`24A446`, `arm64e`, `xnu-12377.121.6`)**.
 
 For full hardware inputs, technical findings, and device-verified evidence, see the authoritative porting record in [porting.toml](porting.toml) and [reports/build73-daily-driver.md](reports/build73-daily-driver.md).

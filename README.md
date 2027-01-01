@@ -9,20 +9,23 @@ Xiaomi Pad 6 Pro（**liuqin / SM8475 / Adreno 730**）运行 macOS 27.3（**26C5
 ## 当前状态
 
 - **8 GiB**：可构建、可启动到 macOS 桌面；Wi‑Fi/蓝牙、音频、触摸、显示、NativeMetal V2 等已实机使用。
+- **视频**：VPU2 通过 VideoToolbox 提供 AVC 硬件解码，已实机用于 Safari/OpenList、QuickTime、哔哩哔哩等场景；4K60 AVC 样片 720 帧回归通过。HEVC 已通过 Main/Main10 能力查询并可由 AVPlayer 打开，但实际 VPU 出帧路径与 Main10/P010 输出仍待确认；硬件编码尚未接通。详见 [`docs/VIDEO-mac001.md`](docs/VIDEO-mac001.md)。
+- **内存**：默认/init 镜像保持 5886 MiB 基线；实验性 `memory-*` 变体最高（`memory-mpss`）已实机达到 7164 MiB，关于本机显示 7 GB，但高内存压力下的视频并发、音频与休眠尚未回归。详见 [`docs/MEMORY-mac001.md`](docs/MEMORY-mac001.md)。
+- **USB OTG**：DWC3 Host 初始化与 xHCI 支持已合入，机主实机确认可用。详见 [`docs/OTG-mac001.md`](docs/OTG-mac001.md)。
 - **快充**：双电量计认证与小米 UVDM 握手曾实机验证通过（小米 90 W USB‑A 特殊口 + 原装 A‑C 线，`adapter-id=0x7561`、`apdo-max/power-max=67`、`pd-verified=1`）；实际功率由充电固件按电量/温度调节，低电量下的 67 W 实际功率仍待验证。
 - **12 GiB**：未验证，必须按 [`docs/12G-ADAPT.md`](docs/12G-ADAPT.md) 单独适配。
 
-### 已知问题（截至 2026-12-27）
+### 已知问题（截至 2027-01-01）
 
-1. **图标/玻璃层条纹**：菜单栏电池/Wi‑Fi、通知图标、桌面小组件小图标、System Settings 的 Weather 图标会间歇出现横向条纹（截屏可见；点一下电池/重绘暂时恢复，过一会又出现）。desk131–136 已排除 desk117/118/120/132 以及 220 MHz 空闲下限；当前工作树 Metal 已回退到 desk116 状态，根因仍未定位。
+1. **图标/玻璃层条纹**：菜单栏电池/Wi‑Fi、通知图标、桌面小组件小图标、System Settings 的 Weather 图标会间歇出现横向条纹（截屏可见；点一下电池/重绘暂时恢复，过一会又出现）。此前回退测试已排除 desk131–136、220 MHz 空闲下限等；video87 已重新启用 Buffer/Texture 按大小档位复用和 GPU fence 延迟释放，条纹是否消失尚无结论，根因仍未定位。
 2. **电量计异常**：当前电量计读数/状态存在不正常情况（与快充认证链路、电量/健康度显示相关的问题仍需排查）。
 3. **Apple 互联（AirDrop / 接力 / Continuity）**：不可用。缺少 `awdl0` 数据面（WifiAwdl + `nw_wifi_awdl_*` ABI）和蓝牙 LE advertising / Continuity 支持；参考方案见 `AGENTS.md`。
-4. **视频编解码**：VPU2 视频硬解/编码未实现，视频编解码能力不完整。
+4. **视频编解码边界**：AVC 硬解已接入 VideoToolbox 并在实机使用；HEVC Main/Main10 仅完成能力查询和 AVPlayer 打开验证，实际 VPU 出帧路径、Main10/P010 输出与多路并发尚未确认；硬件编码未接通。详见 [`docs/VIDEO-mac001.md`](docs/VIDEO-mac001.md)。
 5. **微信提示无空间**：微信误报/提示存储空间不足，原因未定位（可能涉及 14 GiB Data overlay、HFS 分区容量上报或磁盘空间检查）。
 6. **Safari / Finder 窗口缩放**：仍受 WebKit/AppKit CPU 软件光栅化路径（`CA::OGL::SW` / CoreText）限制，与 Metal 驱动无关。
 7. **Edge Skia Graphite**：Graphite/Dawn 路径在 Adreno 上很慢；当前规避为关闭 Skia Graphite（恢复 ANGLE Metal Ganesh），驱动层未优化该路径。
 8. **睡眠后网络**：有“睡醒后 Wi‑Fi 已连接但不发包”的未确认报告，尚未定位。
-9. **内存上限**：8 GiB 机型可用约 5.75 GiB（5886 MiB），其余被 PIL/MTE/TZApps/HYP 等固件预留占用，不能安全扩充；换 UEFI 启动也无法回收这些固定预留。
+9. **默认内存上限**：默认/init 镜像仍为 5886 MiB；实验性 `memory-*` 变体最高已到 7164 MiB（显示 7 GB），但尚未完成高内存压力、视频并发、音频与休眠回归，不能替代默认 8 GiB 基线。
 10. **12 GiB 机型**：内存参数与 8 GiB 不同，未验证，禁止直接使用 8 GiB 镜像/参数。
 
 详见 [`docs/STATUS.md`](docs/STATUS.md) 和 [`AGENTS.md`](AGENTS.md)。
@@ -80,6 +83,9 @@ bash scripts/build-all-mac001.sh
 - [`docs/BUILD-mac001.md`](docs/BUILD-mac001.md) — 从干净 clone 到出镜像
 - [`docs/EXTERNAL-DEPS.md`](docs/EXTERNAL-DEPS.md) — 所有外部依赖与版本
 - [`docs/12G-ADAPT.md`](docs/12G-ADAPT.md) — 12 GiB 单独适配步骤
+- [`docs/VIDEO-mac001.md`](docs/VIDEO-mac001.md) — VPU2 / VideoToolbox 视频状态、实机记录与限制
+- [`docs/MEMORY-mac001.md`](docs/MEMORY-mac001.md) — 8 GiB 高地址与低地址内存扩容实验
+- [`docs/OTG-mac001.md`](docs/OTG-mac001.md) — USB OTG Host 合入内容与验收方法
 - [`docs/read-logs.md`](docs/read-logs.md) — 设备端/构建端日志读取
 - [`docs/HFS-TEST-mac001.md`](docs/HFS-TEST-mac001.md) — 实机测试流程
 - [`docs/PUSH-GITHUB.md`](docs/PUSH-GITHUB.md) — 源码 tar 包与推送 GitHub 步骤

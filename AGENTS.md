@@ -17,22 +17,21 @@
 ## 2. 当前交付状态
 
 - **8 GiB（已验证基线）**：可构建、启动到 macOS 桌面；Wi‑Fi/蓝牙、音频、触摸、显示、NativeMetal V2 已使用。
-- **当前 Metal 源码状态**：为排查图标条纹，已把 Metal 驱动回退到 **desk116** 状态：
-  - desk117 延迟 `BO_FREE` 已回退；
-  - desk118 Buffer/Texture 按大小档位复用已关闭（精确匹配复用保留）；
-  - desk120 归档目录原子快速路径/空归档早退已回退；
-  - desk132 YCbCr CSC 首帧等待已回退；
-  - `device/board.toml`：`gpu-dcvs-min=1`（220 MHz 空闲下限，已验证基线；desk137 的诊断值 2 已回退）。
+- **视频**：VPU2 + VideoToolbox AVC 硬解已实机使用（4K60 AVC 720 帧回归通过，Safari/OpenList、QuickTime、哔哩哔哩等场景正常）。HEVC Main/Main10 已通过 VideoToolbox 能力查询和 AVPlayer 打开验证，但实际 VPU 出帧路径、Main10/P010 输出尚未确认；硬件编码未接通。详见 `docs/VIDEO-mac001.md`。
+- **内存**：默认/init 镜像保持 5886 MiB；实验性 `memory-*` 变体最高（`memory-mpss`）已实机达到 7164 MiB（关于本机 7 GB），但高内存压力下的视频并发、音频与休眠尚未回归。不要因此修改默认 8 GiB 参数。
+- **当前 Metal 源码状态（video87）**：图标条纹仍未确认修复；已重新启用 Buffer/Texture 按大小档位复用和 Air 归档目录计数快速路径，非 EX root BO 的释放改为由 GPU completion fence 延迟处理，Apple 容器归档不再注册空目录。`device/board.toml` 保持 `gpu-dcvs-min=1`（220 MHz 空闲下限，已验证基线）。
+- **USB OTG**：DWC3 Host 初始化与 xHCI 支持已合入，机主已确认可用（`usb=1`）。
 - **快充**：`ShengChargeAuth` 已按 liuqin 协议重写；双电量计认证通过（`gauge-verified=3`）需要认证期间独占 PMIC GLINK XM 通道（desk129 修复）；对小米 90W USB‑A 特殊口 + 原装 A‑C 线，desk130 已实测 `adapter-verified=1`、`host-ready=1`、`adapter-id=0x7561`、`apdo-max/power-max=67`、`pd-verified=1`。81% 电量时 `fast-mode=0`、输入约 14W 属高电量收流；低电量实际 67W 还待验证。当前 `ChargePdMark` 只在真正 `real_type=PD_PPS(8)`、`SNK_Ready(31)` 且 PDO2 有效时才允许标准 PPS 放行。
 - **分区**：GPT `hfs` 32 GiB（LBA `53343227..61731834`，4096 B）。根的 SHNGROOT 镜像和 Data overlay 都在 `hfs`；`ufsroot=hfs`、`data-persist=2`。**Android `userdata` 绝对不碰。**
 
 ## 3. 仓库结构与外部依赖
 
-- `device/`：liuqin 设备树/内核驱动/用户态包（`board.toml`、`package/ShengBattery.cpp`、`ShengChargeAuth.*`、`LiqinTelemetry.cpp`、`drivers/ShengUfs/`、`drivers/LiuqinAdreno/` 等）。
+- `device/`：liuqin 设备树/内核驱动/用户态包（`board.toml`、`package/ShengBattery.cpp`、`ShengChargeAuth.*`、`LiqinTelemetry.cpp`、`package/LiuqinVideoProbe.cpp`、`VtHost.cpp`、`VtParavirt.cpp`、`drivers/ShengUfs/`、`drivers/LiuqinAdreno/` 等）。
 - `core/UniXNU/`：固定核心 `8542980` + 本地修改及子模块源码（16K CPU 页、XnuPrelink、macOS 27.3 profile 等）。`.git` 已被移到外部 `refs/_nested_git_meta`，这里作为普通源码树提交。
 - `migration/`：UniXNU 迁移期构建树（NativeMetal 构建脚本、profile、Mesa 补丁记录）；`migration/drivers/NativeMetal` 是当前工作版 NativeMetal V2 源码。
 - `shim/`、`shim-tools/`：LIUQIN03 payload/shim loader、ADT/mkpayload_v3。
-- `scripts/`：`build-all-mac001.sh`、`check-deps-mac001.sh`、`read-logs-mac001.sh`、`read-build-logs-mac001.sh`、`make-data-seed-mac001.sh`、`verify-hfs-mac001.py`、`make-hfs-simg-mac001.py`、`make-release-mac001.py` 等。
+- `scripts/`：`build-all-mac001.sh`、`check-deps-mac001.sh`、`read-logs-mac001.sh`、`read-build-logs-mac001.sh`、`make-data-seed-mac001.sh`、`verify-hfs-mac001.py`、`make-hfs-simg-mac001.py`、`make-release-mac001.py`、`vpu-check-mac001.c`、`movie-mac001.m` 等。
+- `docs/`：状态与构建文档，以及视频 `VIDEO-mac001.md`、内存 `MEMORY-mac001.md`、OTG `OTG-mac001.md` 和 12G 适配说明。
 - `firmware/liuqin-abl.dtb`：ABL DTB（已从原 iPadOS 工作区复制进本仓库，不再依赖外部路径）。
 - `env.sh`：可移植环境，所有路径从自身位置推导，不含 `/Users/zrx` 或 iPadOS 路径。
 - 外部依赖的完整列表、版本与安装方法：**`docs/EXTERNAL-DEPS.md`**。首次构建前必须执行 `bash scripts/check-deps-mac001.sh`。
@@ -95,12 +94,12 @@ fastboot boot images/shim-boot-liuqin-mac001.img
    - 重点怀疑：desk111–115 的 binary archive/function pointers/VFT 静态表（32 location 全部填同一组 linkedFuncs，可能对动态 VFT 顺序不对）、UBWC/纹理布局、IOSurface 缓存同步、旧 air cache（Data 重置会清 `/private/var/tmp/NativeAdrenoMetal.cache`）；不要在没有证据时继续盲改 CPU/GPU 频率。
 2. **电量计异常**：当前存在电量计读数/状态不正常；结合 `ShengBattery.cpp`、`ShengChargeAuth.c`、`LiqinTelemetry.cpp` 与 `ioreg -c AppleSmartBattery`/`LiqinTelemetry` 日志排查。注意认证期间必须独占 XM 通道，不能重新引入电池属性轮询插入 verify_digest SET/GET 窗口。
 3. **Apple 互联（AirDrop / 接力 / Continuity）**：缺 `awdl0` 数据面与蓝牙 LE advertising。参考 `https://github.com/tianang051-art/WCN6855-macOS` 不能直接用在 liuqin（OpenCore/Lilu、`IO80211Family`、macOS 26.7 25G 构建校验、本路线用自定义 `LiuqinWifi` + `ShengEthernet` 伪装 IO80211）。计划：移植上游 sheng 的 `WifiAwdl.cpp/.h/WifiAwdlCore.h` + Ath12kWifi 新 `nw_wifi_awdl_*` ABI，启用 `awdl=1`；蓝牙侧补 LE advertising/Continuity（参考 `-qcaadv`/`-btlfxboardid`/`-btlfxlemask`）。
-4. **视频编解码**：VPU2 硬件编解码未实现，补齐 VPU2/VideoToolbox 支持。
+4. **视频编解码边界**：AVC 硬解已在实机使用；HEVC Main/Main10 仅完成 VideoToolbox 能力查询和打开验证，实际 VPU 出帧路径、Main10/P010 输出与多路并发尚未确认；硬件编码未接通。详见 `docs/VIDEO-mac001.md`。
 5. **微信提示无空间**：排查 Data seed/overlay 容量、HFS 分区容量上报、APFS 可用空间/磁盘检查（不要用改小镜像或删除其他分区数据来“解决”）。
 6. **Safari/Finder 缩放慢**：WebKit/AppKit CPU 软件光栅化（`CA::OGL::SW`/CoreText），不是 Metal 驱动问题，暂不优先。
 7. **Edge Skia Graphite 慢**：用户已关 Graphite 走 ANGLE Metal Ganesh；不优先优化 Graphite/Dawn。
 8. **睡眠后 Wi‑Fi 不发包**：旧报告未确认，待复现与日志。
-9. **8 GiB 内存上限**：5886 MiB，无法安全扩充；换 UEFI 不会回收 PIL/MTE/TZApps/HYP 预留。
+9. **默认内存上限**：默认/init 镜像仍为 5886 MiB，不能把实验 `memory-*` 变体当作默认基线；`memory-mpss` 已实机达到 7164 MiB（显示 7 GB），但高内存压力、视频并发、音频与休眠尚未回归。
 10. **12 GiB 未验证**：见上。
 
 ## 7. 诊断命令与脚本
@@ -127,6 +126,7 @@ bash scripts/read-build-logs-mac001.sh tail logs/build-kernel.log
 - HFS/根分区：`device/drivers/ShengUfs/RootLayout.h`、`NativeUfs.cpp`、`core/UniXNU/scripts/unixnu/userdata.py`、`scripts/make-hfs-simg-mac001.py`
 - 充电/电量：`device/package/ShengChargeAuth.c/.h`、`ShengBattery.cpp`、`LiqinTelemetry.cpp`、`device/drivers/LiuqinAdreno/PongAdrenoPlatform.cpp`
 - GPU/NativeMetal：`migration/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm`、`cpp/pm4-a740/src/sysmem_3d.cpp`、`emitter.cpp`、`rust/native-metal-v2-ffi/src/lib.rs`
+- 视频：`device/package/LiuqinVideoProbe.cpp`、`LiuqinVideoService.cpp`、`VtHost.cpp`、`VtParavirt.cpp`、`IrisMedia.h`、`VtWire.h`；说明 `docs/VIDEO-mac001.md`；诊断脚本 `scripts/vpu-check-mac001.c`、`movie-mac001.m`、`check-hevc-mac001.m`
 - 无线：`device/package/ShengEthernet.cpp`/`WifiNet.cpp`/`LiuqinWifi`、蓝牙包
 - shim：`shim/loader.c`、`shim-tools/mkpayload_v3.py`、`scripts/pack-shim-mac001.sh`
 

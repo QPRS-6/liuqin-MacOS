@@ -62,13 +62,16 @@ fastboot boot /Volumes/share/shim-boot-liuqin-mac001.img
 - 启动后如果图形界面正常，应看到桌面、菜单栏；Wi‑Fi/蓝牙/音频/触摸/显示/NativeMetal 按已知状态工作。
 - 如失败，保留屏幕最后内容并运行 `scripts/read-logs-mac001.sh` 抓日志。
 
-## 当前验证状态（2026-12-27）
+## 当前验证状态（2027-01-01）
 
 - [x] 16K XNU 内核、shim payload、SHNGROOT 根镜像、sparse、Data overlay、`fastboot flash hfs` + `fastboot boot` 全流程在 8 GiB 实机跑通。
 - [x] Wi‑Fi、蓝牙、音频、触摸、显示、NativeMetal V2、GPU 写屏等已在该路线使用。
 - [x] 双电量计认证 + 小米 90W UVDM 握手通过（desk129/130）；实际低电量 67W 功率仍待验证。
+- [x] VPU2 + VideoToolbox AVC 硬解通过（4K60 AVC 720 帧；Safari/OpenList、QuickTime、哔哩哔哩实机使用）；HEVC Main/Main10 仅完成能力查询与打开验证，实际 VPU 出帧路径待确认。
+- [x] USB OTG Host 由机主实机确认可用。
 - [ ] 图标/玻璃层条纹（见 `README.md` 已知问题 1）。
-- [ ] 电量计异常、Apple 互联、VPU2 视频编解码、微信提示无空间等（见 README 已知问题）。
+- [ ] 电量计异常、Apple 互联、硬件编码与 HEVC 实际 VPU 出帧路径、微信提示无空间等（见 README 已知问题）。
+- [ ] 实验内存变体完整回归（`memory-mpss` 已达 7164 MiB / 7 GB；高内存压力下的视频并发、音频、休眠待测）。
 - [ ] 12 GiB 适配（见 `docs/12G-ADAPT.md`）。
 
 ## 常见问题
