@@ -9,7 +9,7 @@
 3. **备份**：覆盖/备份文件用 `cp -X` 或 `cp -Xn`；不删除共享目录 `/Volumes/share` 中其他文件；不修改旧日志；不运行额外 `shasum`/`sha256`、镜像回读或重复审计。
 4. **命名**：镜像/源码统一 `mac001`（如 `shim-boot-liuqin-mac001.img`），不要用别的代号。
 5. **启动参数**：总长 ≤ 1000 字节；新增内核开关优先放 `device/package/BootWatchdogPolicy.c` 的 `PE_builtin_boot_args`；用户态读取的开关必须放 `cmdline`。
-6. **保留项**：`SHIM_QUIET=1`；不传 `-v`、`vc-text=1`；保留 `log=1`、`ethernet=1`、5886 MiB（8 GiB 模型）、横屏、GPU 写屏；GPU 最高 900 MHz、最低 220 MHz OPP 与 CPU/GPU 原生动态调频；desk109 的 CPU 交互升频；功耗偏好低功耗：小核后台/中断、中核前台，不接受轮询掩盖触摸。
+6. **保留项**：`SHIM_QUIET=1`；视频调试阶段按机主要求传 `-v`，不传 `vc-text=1`；保留 `log=1`、`ethernet=1`、5886 MiB（8 GiB 模型）、横屏、GPU 写屏；GPU 最高 900 MHz、最低 220 MHz OPP 与 CPU/GPU 原生动态调频；desk109 的 CPU 交互升频；功耗偏好低功耗：小核后台/中断、中核前台，不接受轮询掩盖触摸。
 7. **停止项**：不要再继续调 CPU/温度阈值（desk110 热阈值 +4°C 已取消并回退）。Edge 的 Skia Graphite 路径很慢，用户已通过关闭 Graphite 规避，不优先优化该路径，优先补全 NativeMetal 能力。
 8. **真实性**：不能伪造成功/用关闭功能冒充修复；未实机验证的步骤必须明确标注“未验证”。发现错误先记录日志/证据再下结论。
 9. **12G / 8G 分离**：8 GiB 是已验证基线，不要为了试 12 GiB 改默认 8 GiB 参数；12 GiB 必须单独分支/变体适配（见 `docs/12G-ADAPT.md`）。

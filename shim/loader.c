@@ -189,7 +189,7 @@ static void fill_boot_args(volatile struct boot_args *ba, uint64_t virt_base,
 	ba->memSizeActual = mem_size;
 }
 
-static const char *loader_boot_v3(uintptr_t rd_start, uintptr_t rd_end)
+static const char *loader_boot_v3(uintptr_t rd_start, uintptr_t rd_end, uintptr_t dtb)
 {
 	const struct payload_v3 *p = (const struct payload_v3 *)rd_start;
 	uint64_t avail = rd_end - rd_start;
@@ -254,8 +254,13 @@ static const char *loader_boot_v3(uintptr_t rd_start, uintptr_t rd_end)
 		con_hex("JUMP", entry_pa);
 		con_str("XNU", "jumping (fbcon clears screen)");
 
-		handoff_to_xnu(entry_pa, ba_pa, (uintptr_t)p->phys_base,
-			       p->used_end_pa > p->phys_base ? p->used_end_pa - p->phys_base : 0);
+		const uintptr_t phys = p->phys_base, used = p->used_end_pa;
+		const uint64_t adt_bytes = p->adt_size, managed = p->mem_size;
+		/* All segments, including the ADT and boot arguments, are now
+		 * independent of the LIUQIN03 source. No more reads through p. */
+		if (phys == 0x840000000ULL && managed == 0x13fe00000ULL)
+			liuqin_extend_memory(dtb, adt_pa, adt_bytes, rd_start, rd_end);
+		handoff_to_xnu(entry_pa, ba_pa, phys, used > phys ? used - phys : 0);
 		return "xnu returned";
 	}
 }
@@ -368,7 +373,7 @@ const char *loader_boot(uintptr_t dtb)
 	const char *magic = (const char *)rd_start;
 	if (magic_is(magic, "LIUQIN03")) {
 		con_str("PAYLOAD", "LIUQIN03 macOS 27.3");
-		return loader_boot_v3(rd_start, rd_end);
+		return loader_boot_v3(rd_start, rd_end, dtb);
 	}
 	if (!magic_is(magic, "LIUQIN01"))
 		return "no LIUQIN01/LIUQIN03 payload";

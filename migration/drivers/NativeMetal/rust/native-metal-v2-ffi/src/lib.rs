@@ -4238,12 +4238,18 @@ fn resource_destroy_impl(
                 } else {
                     let mut deferred_for_fence = false;
                     if !track_ex_status {
-                        let retire_fence = g.last_submitted_fence;
-                        if retire_fence > g.last_completed_fence {
-                            g.pending_fence_bo_frees.push_back((retire_fence, tok));
-                            deferred_for_fence = true;
-                            immediate_ret = Some((NM_V2_OK, NM_V2_DESTROY_FREED));
-                        }
+                        // Always retire non-EX root BOs from the GPU completion path instead of running a
+                        // blocking kernel BO_FREE tunnel on the caller's thread (WindowServer main thread
+                        // during CA buffer/IOsurface release). If the GPU is already idle, queue the free
+                        // behind the next fence so the next completion drains it; teardown force-drains.
+                        let retire_fence = if g.last_submitted_fence > g.last_completed_fence {
+                            g.last_submitted_fence
+                        } else {
+                            g.last_completed_fence.saturating_add(1)
+                        };
+                        g.pending_fence_bo_frees.push_back((retire_fence, tok));
+                        deferred_for_fence = true;
+                        immediate_ret = Some((NM_V2_OK, NM_V2_DESTROY_FREED));
                     }
                     if !deferred_for_fence {
                         g.note_lrz_bo_freed(tok);

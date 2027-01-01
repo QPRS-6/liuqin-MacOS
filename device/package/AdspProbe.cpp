@@ -267,15 +267,15 @@ extern "C" void native_liuqin_pas_lock(void);
 extern "C" void native_liuqin_pas_unlock(void);
 
 struct ScmResult {int64_t x0; uint64_t x1;};
-ScmResult scm(uint32_t command, uint32_t arginfo, uint64_t a, uint64_t b, uint64_t c) {
+int64_t scmCall(uint32_t service, uint32_t command, uint32_t arginfo, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t *out) {
     ScmResult result = {-1, 0};
     for (unsigned busy = 0; busy < 200; ++busy) {
         native_liuqin_scm_lock();
-        uint64_t function = qcom_scm_fn(QCOM_SCM_SVC_PIL, command), session = 0;
+        uint64_t function = qcom_scm_fn(service, command), session = 0;
         unsigned resumes = 0;
         for (;;) {
             register uint64_t x0 __asm__("x0") = function, x1 __asm__("x1") = arginfo, x2 __asm__("x2") = a, x3 __asm__("x3") = b,
-                              x4 __asm__("x4") = c, x5 __asm__("x5") = 0, x6 __asm__("x6") = session, x7 __asm__("x7") = 0;
+                              x4 __asm__("x4") = c, x5 __asm__("x5") = d, x6 __asm__("x6") = session, x7 __asm__("x7") = 0;
             __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), "+r"(x4), "+r"(x5), "+r"(x6), "+r"(x7)
                              :: "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
             result = {(int64_t)x0, x1};
@@ -287,6 +287,19 @@ ScmResult scm(uint32_t command, uint32_t arginfo, uint64_t a, uint64_t b, uint64
         if (result.x0 != QCOM_SCM_V2_EBUSY) break;
         IOSleep(30);
     }
+    *out = result.x1;
+    return result.x0;
+}
+extern "C" int64_t liuqin_pil_call(uint32_t command, uint32_t arginfo, uint64_t a, uint64_t b, uint64_t c, uint64_t *out) {
+    return scmCall(QCOM_SCM_SVC_PIL, command, arginfo, a, b, c, 0, out);
+}
+extern "C" int64_t liuqin_video_configure_cp(uint64_t *out) {
+    // sm8450_data.tz_cp_config_data: protected and nonpixel IOVA ranges.
+    return scmCall(0x0c, 0x08, 4, 0, 0x25800000, 0x01000000, 0x24800000, out);
+}
+ScmResult scm(uint32_t command, uint32_t arginfo, uint64_t a, uint64_t b, uint64_t c) {
+    ScmResult result{};
+    result.x0 = liuqin_pil_call(command, arginfo, a, b, c, &result.x1);
     native_adsp_stats[13] = (int32_t)result.x0;
     native_adsp_stats[14] = (int32_t)result.x1;
     return result;

@@ -243,7 +243,17 @@ def build(args) -> tuple[bytes, dict]:
             raise ValueError('unexpected liuqin 8 GiB memory layout')
         # Intersection with iPadOS liuqin-memory-sm8475.json: exclude the HYP window.
         runs = struct.pack('<2Q', 0x800000000, 0x30000000)
+        if args.liuqin_8g_extra:
+            # Empty until the shim verifies the live ABL bank and carveouts.
+            runs += bytes(32)
         chosen.props.append(('darwinboot-memory-outside', 0, runs))
+        if args.liuqin_8g_extra:
+            chosen.props.append(('liuqin-abl-banks', 0, bytes(16*16)))
+            if args.liuqin_low:
+                slots = args.liuqin_runs or (3 if args.liuqin_loader_ram else 2)
+                chosen.props.append(('liuqin-low-runs', 0, bytes(slots*16)))
+                if args.liuqin_release_source:
+                    chosen.props.append(('liuqin-boot-source', 0, bytes(16)))
         adt_orig = adt.serialize(tree)
     assert (phys_base - virt_base) % BLOCK_L2 == 0, 'V=P/KVA block mapping requires matching 32 MiB offsets'
     dram_base = args.dram_base if args.dram_base is not None else align_up(args.phys_hint, BLOCK_2M)
@@ -357,6 +367,11 @@ def main() -> None:
     ap.add_argument('--addon', help='NGPUADD2 GPU addon')
     ap.add_argument('--root-policies', help='VROOTB01 root policy bundle')
     ap.add_argument('--liuqin-8g', action='store_true', help='publish liuqin 8 GiB ABL high-bank grants')
+    ap.add_argument('--liuqin-8g-extra', action='store_true', help='reserve two live-validated high-bank extension slots')
+    ap.add_argument('--liuqin-low', action='store_true', help='reserve two optional low-bank grant slots')
+    ap.add_argument('--liuqin-loader-ram', action='store_true', help='allow a checked run in the ABL kernel load area')
+    ap.add_argument('--liuqin-release-source', action='store_true', help='reclaim copied LIUQIN03 source in the loader area')
+    ap.add_argument('--liuqin-runs', type=int, choices=(4,5,7,8), help='number of live-checked low-memory slots')
     ap.add_argument('--development-manifest', action='store_true',
                     help='derive a development boot identity from the bundled root policies')
     ap.add_argument('--phys-hint', type=lambda v: int(v, 0), default=0x840000000,

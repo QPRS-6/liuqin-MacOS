@@ -70,7 +70,7 @@ def check_boot(name, expect_reset):
      boot_args_va, boot_args_size, used_end_pa) = struct.unpack_from('<10Q', payload, 0x10)
     cmdline = payload[0x60:0x460].split(b'\0', 1)[0].decode('ascii')
     args = set(cmdline.split())
-    assert '-v' not in args and 'vc-text=1' not in args
+    assert cmdline.split().count('-v') == 1 and 'vc-text=1' not in args
     assert {a for a in args if a.startswith('touch-fw=')} == {'touch-fw=0'}
     assert 'ufsroot=hfs' in args and 'data-persist=2' in args
     assert 'log=1' in args and 'ethernet=1' in args

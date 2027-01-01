@@ -6732,11 +6732,7 @@ static inline bool nm_v2_disable_ss6_indirect_consts(void) {
         // buffers change length while a window is resized or animated. Reuse the smallest idle linear
         // BO at or above the requested bucket (within slack) and redescribe its logical size, avoiding
         // a kernel BO_ALLOC + BO_CPU_MAP + BO_FREE per frame.
-        // desk135: roll Metal BO pool back to the desk117 behavior (exact-match reuse only;
-        // desk118's size-bucketed buffer/texture reuse is disabled).
-        static const BOOL sEnableSizeBucketedBufferReuse = NO;
-        static const BOOL sEnableSizeBucketedTextureReuse = NO;
-        if (sEnableSizeBucketedBufferReuse && !found && kind == NM_RES_BUFFER && layout == NM_LAYOUT_LINEAR) {
+        if (!found && kind == NM_RES_BUFFER && layout == NM_LAYOUT_LINEAR) {
             const uint64_t maxSlack = nm_v2_is_window_server_proc() ? (2ULL << 20) : (1ULL << 20);
             const uint64_t maxBucketBytes =
                 (allocBytes <= (UINT64_MAX - maxSlack))
@@ -6766,7 +6762,7 @@ static inline bool nm_v2_disable_ss6_indirect_consts(void) {
                 needsRedescribe = YES;
             }
         }
-        if (sEnableSizeBucketedTextureReuse && !found && kind == NM_RES_TEXTURE_2D) {
+        if (!found && kind == NM_RES_TEXTURE_2D) {
             const uint64_t maxSlack = nm_v2_is_window_server_proc() ? (8ULL << 20) : (4ULL << 20);
             const uint64_t maxBucketBytes =
                 (allocBytes <= (UINT64_MAX - maxSlack))
@@ -21146,6 +21142,7 @@ struct AirLinkedCompileBundle {
 struct NmV2ArchiveKeyBytes { uint8_t bytes[32]; };
 static std::mutex gNMV2ArchiveDirsMu;
 static std::vector<std::string> gNMV2ArchiveDirs;
+static std::atomic<uint32_t> gNMV2ArchiveDirCount{0};
 static thread_local std::string *tlNMV2ArchiveCaptureDir = nullptr;
 static thread_local std::vector<NmV2ArchiveKeyBytes> *tlNMV2ArchiveCaptureKeys = nullptr;
 
@@ -21154,22 +21151,22 @@ static void nm_v2_archive_register_dir(const char *dir) {
     std::lock_guard<std::mutex> lk(gNMV2ArchiveDirsMu);
     for (const auto &d : gNMV2ArchiveDirs) if (d == dir) return;
     gNMV2ArchiveDirs.emplace_back(dir);
+    gNMV2ArchiveDirCount.store((uint32_t)gNMV2ArchiveDirs.size(), std::memory_order_release);
 }
 
 static bool nm_v2_archive_has_dirs(void) {
-    std::lock_guard<std::mutex> lk(gNMV2ArchiveDirsMu);
-    return !gNMV2ArchiveDirs.empty();
+    return gNMV2ArchiveDirCount.load(std::memory_order_acquire) != 0u;
 }
 
 static bool nm_v2_archive_try_load(uint32_t chipId, const NmAirCacheKey *key,
                                    NmAirCompiledShader *outShader) {
     if (!key || !outShader) return false;
+    if (gNMV2ArchiveDirCount.load(std::memory_order_acquire) == 0u) return false;
     std::vector<std::string> dirs;
     {
         std::lock_guard<std::mutex> lk(gNMV2ArchiveDirsMu);
         dirs = gNMV2ArchiveDirs;
     }
-    if (dirs.empty()) return false;
     for (const auto &d : dirs) {
         if (nm_air_cache_load(d.c_str(), chipId, key, outShader) == NM_AIR_CACHE_HIT) return true;
     }
@@ -49104,13 +49101,11 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
         NSData *raw = [NSData dataWithContentsOfURL:url];
         const uint8_t *p = (const uint8_t *)raw.bytes;
         const NSUInteger n = raw.length;
-        BOOL appleContainerArchive = NO;
         if (raw && n >= 8 && memcmp(p, "NMBAR001", 8) != 0) {
             // Apple's precompiled archives (.metallib / Mach-O slices) hold AGX code only and carry no
             // AIR/IR3 that this Adreno backend can execute. Metal still accepts the archive object and
             // simply misses every pipeline lookup, so do the same: load as a valid empty archive and let
             // the runtime compile from source instead of failing RenderBox's archive precondition.
-            // desk133: restore the desk119 behavior (register the empty archive directory too).
             const BOOL appleContainer =
                 (n >= 6 && memcmp(p, "MTLLIB", 6) == 0) ||
                 (n >= 4 && (memcmp(p, "MTLB", 4) == 0 ||
@@ -49118,46 +49113,48 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
                             memcmp(p, "\xbe\xba\xfe\xca", 4) == 0 ||
                             memcmp(p, "\xcf\xfa\xed\xfe", 4) == 0 ||
                             memcmp(p, "\xfe\xed\xfa\xcf", 4) == 0));
-            if (appleContainer) appleContainerArchive = YES;
+            if (appleContainer) {
+                // No Adreno-compatible entries: avoid registering an empty directory that every
+                // shader compile would otherwise probe with a failing open().
+                return a;
+            }
         }
-        if (!appleContainerArchive) {
-            if (!raw || n < 16 || memcmp(p, "NMBAR001", 8) != 0) {
-                if (error) *error = nm_make_error(NM_V2_ERR_INVALID_ARG, @"MTLBinaryArchive: unsupported or corrupt archive file");
-                return nil;
-            }
-            uint32_t version = 0, count = 0;
-            memcpy(&version, p + 8, 4);
-            memcpy(&count, p + 12, 4);
-            if (version != 1u) {
-                if (error) *error = nm_make_error(NM_V2_ERR_INVALID_ARG, @"MTLBinaryArchive: unsupported archive version");
-                return nil;
-            }
-            NSUInteger pos = 16;
-            BOOL bad = NO;
-            for (uint32_t i = 0; i < count; ++i) {
-                if (pos + 40 > n) { bad = YES; break; }
-                const uint8_t *key = p + pos;
-                uint32_t chip = 0, len = 0;
-                memcpy(&chip, p + pos + 32, 4);
-                memcpy(&len, p + pos + 36, 4);
-                (void)chip;
-                pos += 40;
-                if (len == 0 || len > (64u << 20) || pos + len > n) { bad = YES; break; }
-                NSString *path = nm_v2_archive_key_path(a->_extractDir, key);
-                NSString *parent = [path stringByDeletingLastPathComponent];
-                if (![[NSFileManager defaultManager] createDirectoryAtPath:parent withIntermediateDirectories:YES
-                                                                       attributes:nil error:nil]) { bad = YES; break; }
-                NSData *blob = [NSData dataWithBytes:p + pos length:len];
-                if (![blob writeToFile:path options:NSDataWritingAtomic error:nil]) { bad = YES; break; }
-                NSData *kd = [NSData dataWithBytes:key length:32];
-                [a->_keys addObject:kd];
-                [a->_keySet addObject:kd];
-                pos += len;
-            }
-            if (bad || pos != n) {
-                if (error) *error = nm_make_error(NM_V2_ERR_INVALID_ARG, @"MTLBinaryArchive: corrupt archive payload");
-                return nil;
-            }
+        if (!raw || n < 16 || memcmp(p, "NMBAR001", 8) != 0) {
+            if (error) *error = nm_make_error(NM_V2_ERR_INVALID_ARG, @"MTLBinaryArchive: unsupported or corrupt archive file");
+            return nil;
+        }
+        uint32_t version = 0, count = 0;
+        memcpy(&version, p + 8, 4);
+        memcpy(&count, p + 12, 4);
+        if (version != 1u) {
+            if (error) *error = nm_make_error(NM_V2_ERR_INVALID_ARG, @"MTLBinaryArchive: unsupported archive version");
+            return nil;
+        }
+        NSUInteger pos = 16;
+        BOOL bad = NO;
+        for (uint32_t i = 0; i < count; ++i) {
+            if (pos + 40 > n) { bad = YES; break; }
+            const uint8_t *key = p + pos;
+            uint32_t chip = 0, len = 0;
+            memcpy(&chip, p + pos + 32, 4);
+            memcpy(&len, p + pos + 36, 4);
+            (void)chip;
+            pos += 40;
+            if (len == 0 || len > (64u << 20) || pos + len > n) { bad = YES; break; }
+            NSString *path = nm_v2_archive_key_path(a->_extractDir, key);
+            NSString *parent = [path stringByDeletingLastPathComponent];
+            if (![[NSFileManager defaultManager] createDirectoryAtPath:parent withIntermediateDirectories:YES
+                                                                   attributes:nil error:nil]) { bad = YES; break; }
+            NSData *blob = [NSData dataWithBytes:p + pos length:len];
+            if (![blob writeToFile:path options:NSDataWritingAtomic error:nil]) { bad = YES; break; }
+            NSData *kd = [NSData dataWithBytes:key length:32];
+            [a->_keys addObject:kd];
+            [a->_keySet addObject:kd];
+            pos += len;
+        }
+        if (bad || pos != n) {
+            if (error) *error = nm_make_error(NM_V2_ERR_INVALID_ARG, @"MTLBinaryArchive: corrupt archive payload");
+            return nil;
         }
     }
     nm_v2_archive_register_dir(a->_extractDir.fileSystemRepresentation);

@@ -532,6 +532,7 @@ extern void sheng_dpu_probe(void);
 extern void sheng_board_clock_probe(void);
 extern void sheng_usb_probe(void);
 extern void sheng_adsp_probe(void);
+extern "C" void liuqin_video_probe(void);
 extern void sheng_battery_probe(void);
 extern void sheng_audio_probe(void);
 extern "C" void sheng_software_aes_probe(void) __attribute__((weak_import));
@@ -848,6 +849,7 @@ void native_legacy_display_late_probe(void) {
     sheng_usb_probe();
     IOLog("lqtrace: usb probe returned\n");
     sheng_adsp_probe();
+    liuqin_video_probe();
     IOLog("lqtrace: adsp probe returned\n");
     sheng_battery_probe();
     if (liqin_telemetry_probe) liqin_telemetry_probe();

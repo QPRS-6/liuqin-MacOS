@@ -3,10 +3,15 @@
 # UniXNU FAT payload into a LIUQIN03 shim boot image.
 set -euo pipefail
 source "$(dirname "$0")/../env.sh"
-VARIANT="${1:?usage: build-payload-variant-mac001.sh main|init}"
+VARIANT="${1:?usage: build-payload-variant-mac001.sh main|init|memory|memory-low|memory-loader|memory-source|memory-split|memory-android}"
 case "$VARIANT" in
     main) OUT="$LIUQIN_MAC/images/shim-boot-liuqin-mac001.img"; JSON="liuqin-mac001-payload.json" ;;
     init) OUT="$LIUQIN_MAC/images/shim-boot-liuqin-mac001-hfs-init.img"; JSON="liuqin-mac001-payload-hfs-init.json" ;;
+    memory) OUT="$LIUQIN_MAC/images/shim-boot-liuqin-mac001-memory.img"; JSON="liuqin-mac001-payload-memory.json" ;;
+    memory-low) OUT="$LIUQIN_MAC/images/shim-boot-liuqin-mac001-memory-low.img"; JSON="liuqin-mac001-payload-memory-low.json" ;;
+    memory-loader) OUT="$LIUQIN_MAC/images/shim-boot-liuqin-mac001-memory-loader.img"; JSON="liuqin-mac001-payload-memory-loader.json" ;;
+    memory-source) OUT="$LIUQIN_MAC/images/shim-boot-liuqin-mac001-memory-source.img"; JSON="liuqin-mac001-payload-memory-source.json" ;;
+    memory-split|memory-android|memory-gaps|memory-mpss) OUT="$LIUQIN_MAC/images/shim-boot-liuqin-mac001-$VARIANT.img"; JSON="liuqin-mac001-payload-$VARIANT.json" ;;
     *) echo "unknown variant: $VARIANT" >&2; exit 2 ;;
 esac
 WORK="$LIUQIN_MAC/build/mac001/$VARIANT"
@@ -25,9 +30,15 @@ for f in kernel.macho kernel.macho.adt kernel.macho.trustcache kernel.macho.gpua
         echo "payload is missing required component $f" >&2; exit 1
     fi
 done
-CMDLINE=$(python3 - "$PAYLOAD_DIR/payload.json" "$WORK/payload" <<'PY'
+CMDLINE=$(python3 - "$PAYLOAD_DIR/payload.json" "$WORK/payload" "$VARIANT" <<'PY'
 import json,sys
 args = json.load(open(sys.argv[1]))['kernel_args']
+if sys.argv[3].startswith('memory'):
+    args=' '.join(x for x in args.split() if x!='data-reset=1')
+    if 'data-reset' in args or 'ufsroot=hfs' not in args.split():
+        sys.exit('memory test requires persistent hfs')
+if args.split().count('-v') != 1 or len(args.encode()) > 1000:
+    sys.exit('video diagnostic build requires one -v and at most 1000 bytes')
 assert 'ethernet=1' in args.split(), 'missing TimeSync identity interface'
 if 'log-bluetooth=2' in args.split():
     import os, runpy
@@ -57,6 +68,16 @@ PY
 # the kernel.  Match upstream's verified SM8475 range (0x80000000..0x1080000000)
 # without moving the owned phys_base/window used by the shim.
 DRAM_ARGS=(--dram-base 0x80000000 --dram-size 0xa00000000 --liuqin-8g)
+if [ "$VARIANT" = memory ]; then DRAM_ARGS+=(--liuqin-8g-extra); fi
+if [ "$VARIANT" = memory-low ]; then DRAM_ARGS+=(--liuqin-8g-extra --liuqin-low); fi
+if [ "$VARIANT" = memory-loader ]; then DRAM_ARGS+=(--liuqin-8g-extra --liuqin-low --liuqin-loader-ram); fi
+case "$VARIANT" in
+    memory-source|memory-split|memory-android|memory-gaps|memory-mpss) DRAM_ARGS+=(--liuqin-8g-extra --liuqin-low --liuqin-loader-ram --liuqin-release-source) ;;
+esac
+if [ "$VARIANT" = memory-split ]; then DRAM_ARGS+=(--liuqin-runs 4); fi
+if [ "$VARIANT" = memory-android ]; then DRAM_ARGS+=(--liuqin-runs 5); fi
+if [ "$VARIANT" = memory-gaps ]; then DRAM_ARGS+=(--liuqin-runs 7); fi
+if [ "$VARIANT" = memory-mpss ]; then DRAM_ARGS+=(--liuqin-runs 8); fi
 ARGS=("$WORK/payload/kernel.macho" "$WORK/payload/kernel.macho.adt" "$WORK/liuqin-mac001-payload.bin"
       --cmdline "$CMDLINE" --trustcache "$WORK/payload/kernel.macho.trustcache"
       --info "$WORK/$JSON" --development-manifest "${DRAM_ARGS[@]}")

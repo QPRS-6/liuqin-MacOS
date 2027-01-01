@@ -781,8 +781,9 @@ board_dir = OUT / 'board'
 board_dir.mkdir(exist_ok=True)
 KITS = ROOT / 'kits/sheng'
 board_objects = []
-for stem in ('CpuFreqProbe', 'ThermalProbe', 'BacklightProbe', 'DisplayTimingProbe', 'BoardClock', 'AdspProbe', 'BatteryProbe', 'AudioProbe'):
-    compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'))
+for stem in ('CpuFreqProbe', 'ThermalProbe', 'BacklightProbe', 'DisplayTimingProbe', 'BoardClock', 'AdspProbe', 'BatteryProbe', 'AudioProbe', 'LiuqinVideoProbe'):
+    flags = ('-I', str(ROOT / 'kits/ArmSmmu4K')) if stem == 'LiuqinVideoProbe' else ()
+    compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'), flags)
     board_objects.append(board_dir / (stem + '.o'))
 BLUETOOTH = Path(os.environ.get('QCA_BLUETOOTH_DIR') or
                  (ROOT / 'drivers/QcaBluetooth' if (ROOT / 'drivers/QcaBluetooth').is_dir() else DEVICE / 'drivers/QcaBluetooth'))
@@ -793,7 +794,9 @@ if (BLUETOOTH / 'include/qbt.h').is_file():
         ['python3', DEVICE / 'scripts/build-qca-bluetooth.py', BLUETOOTH, board_dir / 'qca-bluetooth', '--tree', ROOT],
         text=True).splitlines() if line.startswith('OBJ ')]
     print('Bluetooth (liuqin QCA6490): BluetoothProbe + QcaBluetooth (QCA_WCN6855)')
-for stem in ('AppleARMBacklight', 'ShengBattery', 'ShengAudioService', 'ThermalLevel', 'LiqinTelemetry'):
+compile_cpp(KITS / 'VtHost.cpp', board_dir / 'VtHost.o')
+board_objects.append(board_dir / 'VtHost.o')
+for stem in ('AppleARMBacklight', 'ShengBattery', 'ShengAudioService', 'LiuqinVideoService', 'VtParavirt', 'ThermalLevel', 'LiqinTelemetry'):
     compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'))
     run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', f'--globalize-symbol=__GLOBAL__sub_I_{stem}.cpp',
          board_dir / (stem + '.o'), board_dir / (stem + '.late.o')])
@@ -1077,6 +1080,13 @@ sources = [
     KITS / 'BoardClock.cpp',
     KITS / 'BoardClock.h',
     KITS / 'AdspProbe.cpp',
+    KITS / 'LiuqinVideoProbe.cpp',
+    KITS / 'LiuqinVideoService.cpp',
+    KITS / 'LiuqinVideoBatch.h',
+    KITS / 'VtHost.cpp', KITS / 'VtParavirt.cpp', KITS / 'VtWire.h', KITS / 'IrisMedia.h',
+    KITS / 'LiuqinHfi1.h',
+    KITS / 'LiuqinVideoCc.h',
+    KITS / 'LiuqinAvcFixture.h',
     KITS / 'AdspFirmware.c',
     KITS / 'BatteryProbe.cpp',
     KITS / 'ShengBattery.cpp',

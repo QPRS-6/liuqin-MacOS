@@ -1,0 +1,22 @@
+Trace only signature-policy transitions for the local LV comparison set.
+
+diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
+--- a/bsd/kern/ubc_subr.c
++++ b/bsd/kern/ubc_subr.c
+@@ -4916,6 +4916,16 @@
+ 		&signer_type,
+ 		flags,
+ 		platform);
++	if (tmp_blob.csb_flags & CS_ADHOC) {
++		const char *lv_name = vnode_getname(vp);
++		if (lv_name && (!strcmp(lv_name, "Plain") || !strcmp(lv_name, "Sandbox") ||
++		    !strcmp(lv_name, "PiliProfile") || !strcmp(lv_name, "PiliPlus") ||
++		    !strcmp(lv_name, "Ass") || !strcmp(lv_name, "libProbe.dylib"))) {
++			printf("[lv-mac001] %s before=%x after=%x signer=%u err=%d\n",
++			    lv_name, tmp_blob.csb_flags, cs_flags, signer_type, error);
++		}
++		if (lv_name) { vnode_putname(lv_name); }
++	}
+ 
+ 	if (error != 0) {
+ 		printf("validation of code signature failed through MACF policy: %d\n", error);

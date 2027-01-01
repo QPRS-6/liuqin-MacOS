@@ -58,7 +58,7 @@ fastboot boot /Volumes/share/shim-boot-liuqin-mac001.img
 ## 预期屏幕/日志
 
 - shim 屏幕：`PAYLOAD LIUQIN03 macOS 27.3`、`PHYSBASE 840000000`（8 GiB）、`VIRT fffffff004000000` 等。
-- 不再使用 `-v`/`vc-text=1`；内核走图形进度条/quiet 启动（`SHIM_QUIET=1`）。
+- 视频调试镜像开启 XNU `-v`，保留 `SHIM_QUIET=1` 和 `log=1`，不传 `vc-text=1`。
 - 启动后如果图形界面正常，应看到桌面、菜单栏；Wi‑Fi/蓝牙/音频/触摸/显示/NativeMetal 按已知状态工作。
 - 如失败，保留屏幕最后内容并运行 `scripts/read-logs-mac001.sh` 抓日志。
 

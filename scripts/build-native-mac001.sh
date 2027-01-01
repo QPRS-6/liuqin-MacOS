@@ -13,7 +13,7 @@ python3 "$ROOT/migration/scripts/build-native-metal-plugin.py" \
   --work "$ROOT/migration/build/native-metal-v2-work" --no-seed-cache \
   --mesa-arm64e "$TREE/build/mesa-tu-macos27" \
   --mesa-src "$TREE/.cache/mesa-work" \
-  --mesa-host "$TREE/build/mesa-compiler-host" \
+  --pagesize 16384 \
   > "$ROOT/logs/build-native-metal.log" 2>&1
 python3 "$ROOT/scripts/native-runtime-mac001.py" --wireless > "$ROOT/logs/runtime-wifi.log" 2>&1
 echo "NativeMetal plugin + runtime-wifi ready. Run scripts/build-all-mac001.sh (or SKIP_METAL=1) to rebuild images."

@@ -323,63 +323,109 @@ bool smmuIdentity() {
 }  // namespace
 
 // A controller's provider: a register window and the core interrupt, in the IOService terms IOFilterInterruptEventSource uses. Device and
-// host have a nub each and share the one line: it goes to the nub of the role the core is in.
+// host have a nub each and share the one hardware SPI (source 0): it goes to the nub of the role the core is in.
+// On SM8475 (dwc3@a600000), only xHCI Interrupter 0 is wired to APSS GIC_SPI 133; Interrupters 1 and 2 are routed to ADSP/IPA offload
+// blocks rather than APSS GIC. AppleUSBXHCI routes all Control/Bulk/Interrupt transfers to Interrupter 1 and Isochronous transfers to
+// Interrupter 2, so the host nub exposes sources 0..2 and services sources 1..2 via a host-only watcher thread when IMAN.IP or ERDP.EHB is set.
 class QcomDwc3Nub;
 static QcomDwc3Nub *volatile gActiveNub;
 static bool gLineAttached;
+static IOLock *gHostIrqLock;
+static IOLock *gHostIrqWaitLock;
+static volatile uint32_t gHostIrqWake;
 class QcomDwc3Nub : public IOService {
     OSDeclareDefaultStructors(QcomDwc3Nub)
-    IOInterruptAction action = nullptr;
-    OSObject *target = nullptr;
-    void *refcon = nullptr;
-    bool enabled = false;
+    static constexpr unsigned kMaxSources = 3;
+    unsigned numSources = 1;
+    IOInterruptAction actions[kMaxSources] = {};
+    OSObject *targets[kMaxSources] = {};
+    void *refcons[kMaxSources] = {};
+    bool enabled[kMaxSources] = {};
     static void primary(void *) {
         QcomDwc3Nub *self = gActiveNub;
         native_usb_stats[11] = native_usb_stats[11] + 1;
-        if (self && self->action) self->action(self->target, self->refcon, self, 0);
+        if (self && self->actions[0]) self->actions[0](self->targets[0], self->refcons[0], self, 0);
     }
-    void unmask() {if (gActiveNub == this) armcpu_spi_mask(kIrq, !enabled);}
+    void unmask() {if (gActiveNub == this) armcpu_spi_mask(kIrq, !__atomic_load_n(&enabled[0], __ATOMIC_ACQUIRE));}
 public:
+    void setNumSources(unsigned n) {numSources = (n >= 1 && n <= kMaxSources) ? n : 1;}
     static void route(QcomDwc3Nub *nub) {
         armcpu_spi_mask(kIrq, true);
         gActiveNub = nub;
         __asm__ volatile("dmb ish" ::: "memory");
         if (nub) nub->unmask();
     }
+    bool pollSecondary(const volatile uint32_t *rt) {
+        bool fired = false;
+        for (unsigned s = 1; s < numSources; ++s) {
+            if (!__atomic_load_n(&enabled[s], __ATOMIC_ACQUIRE)) continue;
+            IOInterruptAction act = actions[s];
+            if (!act) continue;
+            const uint32_t iman = rt[(0x20 + 0x20 * s) / 4];
+            const uint32_t erdpLo = rt[(0x38 + 0x20 * s) / 4];
+            if ((iman & 1u) || (erdpLo & 8u)) {
+                act(targets[s], refcons[s], this, (int)s);
+                fired = true;
+            }
+        }
+        return fired;
+    }
     IOReturn getInterruptType(int source, int *type) override {
-        if (source != 0 || !type) return kIOReturnNoInterrupt;
+        if (source < 0 || (unsigned)source >= numSources || !type) return kIOReturnNoInterrupt;
         *type = kIOInterruptTypeLevel;
         return kIOReturnSuccess;
     }
     IOReturn registerInterrupt(int source, OSObject *owner, IOInterruptAction handler, void *context) override {
-        if (source != 0 || !handler) return kIOReturnNoInterrupt;
-        if (action) return kIOReturnNoResources;
-        target = owner; refcon = context; action = handler; enabled = false;
-        __asm__ volatile("dmb ish" ::: "memory");
-        if (!gLineAttached) {
-            if (armcpu_spi_attach(kIrq, false, primary, nullptr, nullptr, nullptr) != kIOReturnSuccess) {action = nullptr; return kIOReturnNoResources;}
-            gLineAttached = true;
+        if (source < 0 || (unsigned)source >= numSources || !handler) return kIOReturnNoInterrupt;
+        const unsigned s = (unsigned)source;
+        if (s == 0) {
+            if (actions[0]) return kIOReturnNoResources;
+            targets[0] = owner; refcons[0] = context; actions[0] = handler;
+            __atomic_store_n(&enabled[0], false, __ATOMIC_RELEASE);
+            __asm__ volatile("dmb ish" ::: "memory");
+            if (!gLineAttached) {
+                if (armcpu_spi_attach(kIrq, false, primary, nullptr, nullptr, nullptr) != kIOReturnSuccess) {actions[0] = nullptr; return kIOReturnNoResources;}
+                gLineAttached = true;
+            }
+            unmask();
+            return kIOReturnSuccess;
         }
-        unmask();
+        if (gHostIrqLock) IOLockLock(gHostIrqLock);
+        if (actions[s]) {
+            if (gHostIrqLock) IOLockUnlock(gHostIrqLock);
+            return kIOReturnNoResources;
+        }
+        targets[s] = owner; refcons[s] = context; actions[s] = handler;
+        __atomic_store_n(&enabled[s], false, __ATOMIC_RELEASE);
+        if (gHostIrqLock) IOLockUnlock(gHostIrqLock);
         return kIOReturnSuccess;
     }
     IOReturn unregisterInterrupt(int source) override {
-        if (source != 0) return kIOReturnNoInterrupt;
-        enabled = false;
-        unmask();
-        action = nullptr; target = nullptr; refcon = nullptr;
+        if (source < 0 || (unsigned)source >= numSources) return kIOReturnNoInterrupt;
+        const unsigned s = (unsigned)source;
+        __atomic_store_n(&enabled[s], false, __ATOMIC_RELEASE);
+        if (s == 0) {
+            unmask();
+            actions[0] = nullptr; targets[0] = nullptr; refcons[0] = nullptr;
+            return kIOReturnSuccess;
+        }
+        if (gHostIrqLock) IOLockLock(gHostIrqLock);
+        actions[s] = nullptr; targets[s] = nullptr; refcons[s] = nullptr;
+        if (gHostIrqLock) IOLockUnlock(gHostIrqLock);
         return kIOReturnSuccess;
     }
     IOReturn enableInterrupt(int source) override {
-        if (source != 0) return kIOReturnNoInterrupt;
-        enabled = true;
-        unmask();
+        if (source < 0 || (unsigned)source >= numSources) return kIOReturnNoInterrupt;
+        const unsigned s = (unsigned)source;
+        __atomic_store_n(&enabled[s], true, __ATOMIC_RELEASE);
+        if (s == 0) unmask();
         return kIOReturnSuccess;
     }
     IOReturn disableInterrupt(int source) override {
-        if (source != 0) return kIOReturnNoInterrupt;
-        enabled = false;
-        unmask();
+        if (source < 0 || (unsigned)source >= numSources) return kIOReturnNoInterrupt;
+        const unsigned s = (unsigned)source;
+        __atomic_store_n(&enabled[s], false, __ATOMIC_RELEASE);
+        if (s == 0) unmask();
         return kIOReturnSuccess;
     }
 };
@@ -561,28 +607,57 @@ void leaveRole(int role) {
         for (unsigned i = 0; i < 200 && native_usb_stats[13] == before; ++i) IOSleep(10);
     } else if (role == kRoleHost && gHostNub) {
         // A removed PCI controller's path: the family stops its devices and the controller.
-        gHostNub->terminate(kIOServiceSynchronous);
-        gHostNub->release();
-        gHostNub = nullptr; gHost = nullptr;
+        QcomDwc3Nub *oldNub = gHostNub;
+        oldNub->terminate(kIOServiceSynchronous);
+        if (gHostIrqLock) IOLockLock(gHostIrqLock);
+        gHostNub = nullptr;
+        gHost = nullptr;
         QcomDwc3Nub::route(nullptr);
+        if (gHostIrqLock) IOLockUnlock(gHostIrqLock);
+        oldNub->release();
     }
 }
-// __dwc3_set_mode: a core soft reset between the roles, then the port capability.
+// liuqin 6.6 DTB + mainline Linux dwc3 global quirks (applied after core soft reset and after xHCI HCRST).
+void applyDwc3Quirks(int role) {
+    if (!gGlobals.va) return;
+    uint32_t gctl = gGlobals.va[0x110 / 4];
+    gctl &= ~(3u << 4);                                       // clear SCALEDOWN
+    gctl &= ~(3u << 12);                                      // clear PRTCAPDIR
+    gctl |= (role == kRoleHost ? 1u : 2u) << 12;              // PRTCAPDIR: 1=Host, 2=Device
+    gctl |= (1u << 0) | (1u << 16);                           // DSBLCLKGTNG (snps,disable-clk-gating) | U2RSTECN
+    gGlobals.va[0x110 / 4] = gctl;
+    // snps,dis_u2_susphy_quirk(6), snps,dis_enblslpm_quirk(8), snps,dis-u2-freeclk-exists-quirk(30)
+    gGlobals.va[0x200 / 4] = gGlobals.va[0x200 / 4] & ~((1u << 6) | (1u << 8) | (1u << 30));
+    // snps,dis_u3_susphy_quirk(17)
+    gGlobals.va[0x2c0 / 4] = gGlobals.va[0x2c0 / 4] & ~(1u << 17);
+    // GUCTL: USBHSTINAUTORETRYEN(14)
+    gGlobals.va[0x12c / 4] = gGlobals.va[0x12c / 4] | (1u << 14);
+    // GUCTL1: PARKMODE_DISABLE_HS(16) | PARKMODE_DISABLE_SS(17) | TX_IPGAP_LINECHECK_DIS(28)
+    gGlobals.va[0x11c / 4] = gGlobals.va[0x11c / 4] | (1u << 16) | (1u << 17) | (1u << 28);
+    // GFLADJ: GFLADJ_30MHZ_SDBND_SEL(7) | 0x20
+    gGlobals.va[0x630 / 4] = (gGlobals.va[0x630 / 4] & ~0x3fu) | (1u << 7) | 0x20u;
+    barrier();
+}
+// __dwc3_set_mode + dwc3_core_soft_reset: reset core and PHYs together, then apply mode and quirks.
 void setCoreRole(int role) {
     if (gCoreRole == role) return;
     volatile uint32_t *gctl = gGlobals.va + 0x110 / 4;
+    volatile uint32_t *u2cfg = gGlobals.va + 0x200 / 4;
+    volatile uint32_t *u3pipe = gGlobals.va + 0x2c0 / 4;
     QcomDwc3Nub::route(nullptr);
-    *gctl = *gctl | 1u << 11;
+    *gctl = (*gctl | (1u << 11)) & ~(1u << 10);
+    *u3pipe = *u3pipe | (1u << 31);
+    *u2cfg = *u2cfg | (1u << 31);
     barrier();
-    IOSleep(100);
+    IOSleep(50);
+    *u3pipe = *u3pipe & ~(1u << 31);
+    *u2cfg = *u2cfg & ~(1u << 31);
+    barrier();
+    IOSleep(20);
     *gctl = *gctl & ~(1u << 11);
     barrier();
-    *gctl = (*gctl & ~(3u << 12)) | (role == kRoleHost ? 1u : 2u) << 12;
-    barrier();
-    // snps,dis_u2_susphy_quirk, snps,dis_enblslpm_quirk, as in the device reset.
-    gGlobals.va[0x200 / 4] = gGlobals.va[0x200 / 4] & ~(1u << 6 | 1u << 8);
-    gGlobals.va[0x2c0 / 4] = gGlobals.va[0x2c0 / 4] & ~(1u << 17);
-    barrier();
+    IOSleep(20);
+    applyDwc3Quirks(role);
     gCoreRole = role;
     gDeviceStackAllowed = role == kRoleDevice;
     repeater(false, role == kRoleHost);
@@ -590,6 +665,44 @@ void setCoreRole(int role) {
 // qmp_combo_typec_switch_set and ps5169: the lanes follow the plug. The GPIO means something once a cable is in.
 void followOrientation() {
     if (!gSuperSpeed) return;
+}
+void wakeHostIrqThread() {
+    if (!gHostIrqWaitLock) return;
+    IOLockLock(gHostIrqWaitLock);
+    gHostIrqWake = gHostIrqWake + 1;
+    IOLockWakeup(gHostIrqWaitLock, const_cast<uint32_t *>(&gHostIrqWake), false);
+    IOLockUnlock(gHostIrqWaitLock);
+}
+void hostIrqThread(void *, wait_result_t) {
+    unsigned busyTicks = 0;
+    for (;;) {
+        bool active = false;
+        bool fired = false;
+        if (gHostIrqLock) IOLockLock(gHostIrqLock);
+        QcomDwc3Nub *nub = gHostNub;
+        if (nub && gActiveNub == nub && gXhciRegs.va) {
+            active = true;
+            const uint32_t rtsoff = gXhciRegs.va[0x18 / 4];
+            if (rtsoff >= 0x40u && rtsoff <= 0x2f00u) {
+                fired = nub->pollSecondary(gXhciRegs.va + rtsoff / 4);
+            }
+        }
+        if (gHostIrqLock) IOLockUnlock(gHostIrqLock);
+        if (!active) {
+            busyTicks = 0;
+            IOLockLock(gHostIrqWaitLock);
+            if (!gHostNub) IOLockSleep(gHostIrqWaitLock, const_cast<uint32_t *>(&gHostIrqWake), THREAD_UNINT);
+            IOLockUnlock(gHostIrqWaitLock);
+            continue;
+        }
+        if (fired) busyTicks = 200;
+        const uint32_t us = busyTicks > 0 ? (--busyTicks, 250u) : 2000u;
+        uint64_t deadline;
+        clock_interval_to_deadline(us, kMicrosecondScale, &deadline);
+        IOLockLock(gHostIrqWaitLock);
+        IOLockSleepDeadline(gHostIrqWaitLock, const_cast<uint32_t *>(&gHostIrqWake), deadline, THREAD_UNINT);
+        IOLockUnlock(gHostIrqWaitLock);
+    }
 }
 void enterHost() {
     QcomDwc3Nub *nub = OSTypeAlloc(QcomDwc3Nub);
@@ -599,25 +712,39 @@ void enterHost() {
     OSData *zero = OSData::withBytes("\0\0\0\0", 4);
     bool done = false;
     if (nub && nub->init() && ranges && zero) {
+        nub->setNumSources(3);
         nub->setDeviceMemory(ranges);
         nub->setName("usb-host0");
         nub->setProperty("bus-number", zero);
         if (nub->attach(IOService::getPlatform())) {
             nub->registerService();
             QcomDwc3Nub::route(nub);
+            if (gHostIrqLock) IOLockLock(gHostIrqLock);
+            gHostNub = nub;
+            if (gHostIrqLock) IOLockUnlock(gHostIrqLock);
+            wakeHostIrqThread();
             QcomDwc3Xhci *host = OSTypeAlloc(QcomDwc3Xhci);
             if (host && host->init() && host->attach(nub)) {
                 done = host->start(nub);
                 if (!done) host->detach(nub);
-                else gHost = host;
+                else {
+                    gHost = host;
+                    applyDwc3Quirks(kRoleHost);
+                }
             }
             OSSafeReleaseNULL(host);
         }
     }
     native_usb_stats[46] = (native_usb_stats[46] & 0xffff0000u) | (done ? 1u : 2u);
     OSSafeReleaseNULL(ranges); OSSafeReleaseNULL(range); OSSafeReleaseNULL(zero);
-    if (done) gHostNub = nub;
-    else if (nub) {QcomDwc3Nub::route(nullptr); nub->terminate(kIOServiceSynchronous); nub->release();}
+    if (!done && nub) {
+        if (gHostIrqLock) IOLockLock(gHostIrqLock);
+        if (gHostNub == nub) gHostNub = nullptr;
+        QcomDwc3Nub::route(nullptr);
+        if (gHostIrqLock) IOLockUnlock(gHostIrqLock);
+        nub->terminate(kIOServiceSynchronous);
+        nub->release();
+    }
 }
 void enterRole(int role) {
     if (role == kRoleNone) return;
@@ -635,6 +762,9 @@ void enterRole(int role) {
 }
 void hostStats() {
     if (gCoreRole != kRoleHost) return;
+    if (gGlobals.va && ((gGlobals.va[0x200 / 4] & ((1u << 6) | (1u << 8))) || !(gGlobals.va[0x110 / 4] & 1u))) {
+        applyDwc3Quirks(kRoleHost);
+    }
     const uint32_t cap = gXhciRegs.va[0];
     const volatile uint32_t *op = gXhciRegs.va + (cap & 0xffu) / 4;
     native_usb_stats[47] = op[0]; native_usb_stats[48] = op[1];
@@ -662,7 +792,7 @@ void roleThread(void *, wait_result_t) {
             if (gRoleApplied != kRoleHost) IOLockSleep(gRoleLock, &gRoleWanted, THREAD_UNINT);
             else {
                 uint64_t deadline;
-                clock_interval_to_deadline(1, kSecondScale, &deadline);
+                clock_interval_to_deadline(500, kMillisecondScale, &deadline);
                 IOLockSleepDeadline(gRoleLock, &gRoleWanted, deadline, THREAD_UNINT);
                 hostStats();
             }
@@ -777,9 +907,15 @@ extern "C" void qcom_dwc3_publish(void) {
         unsigned forced = 0;
         PE_parse_boot_argn("usb-host", &forced, sizeof forced);
         gRoleLock = IOLockAlloc();
-        if (!gRoleLock || !mapRegion(gGlobals, kAppleWindow, 0x1000) || !mapRegion(gXhciRegs, kCore, 0x1000) ||
-            kernel_thread_start(roleThread, nullptr, &thread) != KERN_SUCCESS) {stage(-17); break;}
+        gHostIrqLock = IOLockAlloc();
+        gHostIrqWaitLock = IOLockAlloc();
+        thread_t irqThread = nullptr;
+        if (!gRoleLock || !gHostIrqLock || !gHostIrqWaitLock ||
+            !mapRegion(gGlobals, kAppleWindow, 0x1000) || !mapRegion(gXhciRegs, kCore, 0x3000) ||
+            kernel_thread_start(roleThread, nullptr, &thread) != KERN_SUCCESS ||
+            kernel_thread_start(hostIrqThread, nullptr, &irqThread) != KERN_SUCCESS) {stage(-17); break;}
         thread_deallocate(thread);
+        thread_deallocate(irqThread);
         if (forced && kernel_thread_start(forceHostThread, reinterpret_cast<void *>((uintptr_t)forced), &thread) == KERN_SUCCESS) thread_deallocate(thread);
         __atomic_thread_fence(__ATOMIC_RELEASE);
         // The cable as the charger firmware reports it; it may have answered before the controller existed. With neither yet, the device

@@ -115,3 +115,11 @@ bash scripts/check-deps-mac001.sh
 - 本仓库没有 `speaker257` / `speaker258` 引用；`env.sh`、`scripts/`、`docs/` 均不包含 iPadOS 路径。
 - 原工作区 `~/liuqin-unixnu` 仅用于历史上提取 DTB 和工具；现在 DTB 已复制到 `firmware/liuqin-abl.dtb`，工具请按上面 Homebrew/Rust 安装。
 - 不要为了本仓库修改任何 iPadOS/公共上游工作树；所有改动就地保存在本仓库并提交。
+
+## liuqin Iris2 视频固件（本地输入）
+
+在 Android 开启 USB 调试后运行 `python3 scripts/extract-vpu-mac001.py adb -o device/.cache/firmware`。
+当前打包器需要完整 `vpu20_4v.mbn`，分段文件仅供核对。固件不提交。
+`native-runtime-mac001.py --wireless` 在该文件存在时用 `QcomMdt.c` 检查
+ELF、元数据和 7 MiB 保留区布局，再放入 `firmware/qcom/sm8475/liuqin/`。
+这只完成固件准备，不表示 PAS 已启动或 VideoToolbox 已使用硬件。

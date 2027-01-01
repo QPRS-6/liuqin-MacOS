@@ -10,6 +10,8 @@ int fdt_root_string(uintptr_t fdt, const char *prop, char *buf, int cap);
 
 /* /memory banks as base,size pairs; returns the bank count (0 if unknown). */
 int fdt_memory_banks(uintptr_t fdt, uint64_t *out, int max);
+void liuqin_extend_memory(uintptr_t fdt, uintptr_t adt, uint64_t bytes,
+                          uint64_t rd_start, uint64_t rd_end);
 
 /* Diagnostic dump of the first /memory node: name, cells, reg length and raw
  * 32-bit words. Returns 0 if no memory node was found. */

@@ -13,6 +13,7 @@
 // a missing one; absent inputs make configure() fail.
 
 #include <IOKit/IOPlatformExpert.h>
+#include <IOKit/pwr_mgt/RootDomain.h>
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOLib.h>
 #include <libkern/c++/OSData.h>
@@ -38,6 +39,7 @@ public:
   const char *excludeList (void) override;
   long getGMTTimeOfDay (void) override;
   void setGMTTimeOfDay (long secs) override;
+  void PMRegisterDevice (IOService *theNub, IOService *theDevice) override;
 private:
   bool hasNVRAMProxy (IOService *provider);
   bool createDeviceNubs (IOService *provider);
@@ -308,4 +310,24 @@ bool ArmDTPlatform::configure (IOService *provider)
     platformStageReset ();
   }
   return true;
+}
+
+// Walk the provider chain from theNub to find the nearest ancestor already in
+// gIOPowerPlane, matching AppleARMPE::PMRegisterDevice. Without this override,
+// IOPlatformExpert attaches every device flat under IOPMrootDomain, so parent
+// hubs/ports (e.g. AppleUSB20XHCIPort) see zero power children and immediately
+// enter U3 suspend while their child IOUSBHostDevice is trying to enumerate.
+void ArmDTPlatform::PMRegisterDevice (IOService *theNub, IOService *theDevice)
+{
+  IOService *parent = theNub;
+  while (parent != nullptr) {
+    if (parent != theDevice && parent->inPlane (gIOPowerPlane)) {
+      parent->addPowerChild (theDevice);
+      return;
+    }
+    parent = parent->getProvider ();
+  }
+  if (root != nullptr) {
+    root->addPowerChild (theDevice);
+  }
 }

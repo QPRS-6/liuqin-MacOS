@@ -3,6 +3,12 @@
 #define PAGE_BYTES UINT64_C(4096)
 #define ADDRESS_MASK UINT64_C(0x0000fffffffff000)
 
+static int different_attributes(const ArmSmmu4KRange *a, const ArmSmmu4KRange *b)
+{
+    return a->writeback != b->writeback || a->shareability != b->shareability ||
+           ((a->permissions ^ b->permissions) & ArmSmmu4KPrivileged);
+}
+
 static ArmSmmu4KStatus build_region(const ArmSmmu4KConfig *config,
     const ArmSmmu4KRange *ranges, size_t range_count, uint64_t *tables,
     size_t capacity, ArmSmmu4KResult *result, unsigned upper)
@@ -27,6 +33,7 @@ static ArmSmmu4KStatus build_region(const ArmSmmu4KConfig *config,
         return ArmSmmu4KBadRange;
     size_t leaves = 0;
     uint64_t previous_end = 0;
+    int mixed_attributes = 0;
     for (size_t i = 0; i < range_count; ++i) {
         const ArmSmmu4KRange *r = &ranges[i];
         if (!r->bytes || ((r->iova | r->physical | r->bytes) & 4095) ||
@@ -40,8 +47,11 @@ static ArmSmmu4KStatus build_region(const ArmSmmu4KConfig *config,
         previous_end = r->iova + (r->bytes-1);
         if (r->physical < pool + pool_bytes && pool < r->physical + r->bytes)
             return ArmSmmu4KOverlap;
-        for (size_t j = 0; j < i; ++j) {
-            if ((r->writeback != ranges[j].writeback || r->shareability != ranges[j].shareability || ((r->permissions ^ ranges[j].permissions) & ArmSmmu4KPrivileged)) && r->physical < ranges[j].physical + ranges[j].bytes &&
+        /* A uniform prefix cannot contain a conflicting alias. Once mixed,
+         * compare every later range even if it matches the first one. */
+        if (different_attributes(r, ranges)) mixed_attributes = 1;
+        for (size_t j = 0; mixed_attributes && j < i; ++j) {
+            if (different_attributes(r, &ranges[j]) && r->physical < ranges[j].physical + ranges[j].bytes &&
                 ranges[j].physical < r->physical + r->bytes) return ArmSmmu4KOverlap;
         }
         uint64_t pages = r->bytes / PAGE_BYTES;

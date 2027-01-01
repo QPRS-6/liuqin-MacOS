@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 
@@ -90,6 +91,51 @@ with tempfile.TemporaryDirectory(dir=out) as tmp:
         if len({e[0] for e in entries}) != len(entries):
             raise ValueError('duplicate wireless entry')
         addon['write'](candidate, entries)
+    vpu = root / 'device/.cache/firmware/vpu20_4v.mbn'
+    if vpu.is_file():
+        checker = work / 'check-vpu'
+        package = root / 'device/package'
+        subprocess.run(['xcrun', 'clang', '-Wall', '-Werror', '-I', package,
+                        root / 'scripts/check-vpu-mac001.c', package / 'QcomMdt.c',
+                        '-o', checker], check=True)
+        subprocess.run([checker, vpu], check=True)
+        name = 'firmware/qcom/sm8475/liuqin/vpu20_4v.mbn'
+        entries = [e for e in addon['read'](candidate) if e[0] != name]
+        for arch, binary in [('arm64', 'vpu-check-mac001'), ('arm64e', 'vpu-check-e-mac001')]:
+            client = work / binary
+            subprocess.run(['xcrun', '--sdk', 'macosx', 'clang', '-target', arch+'-apple-macos27.0',
+                            '-O2', root / 'scripts/vpu-check-mac001.c', '-framework', 'IOKit',
+                            '-framework', 'CoreFoundation', '-framework', 'VideoToolbox',
+                            '-framework', 'CoreMedia', '-framework', 'CoreVideo', '-o', client], check=True)
+            subprocess.run(['codesign', '-f', '-s', '-', '--pagesize', '16384', client], check=True)
+            entries = [e for e in entries if e[0] != 'bin/'+binary]
+            entries.append(('bin/'+binary, 0o755, client.read_bytes()))
+        def movie_build(dest,*flags):
+            subprocess.run(['xcrun','--sdk','macosx','clang','-O2','-fobjc-arc','-Wno-deprecated-declarations',
+                            *flags,root/'scripts/movie-mac001.m','-framework','AVFoundation','-framework','Foundation',
+                            '-framework','AppKit','-framework','QuartzCore',
+                            '-framework','CoreMedia','-framework','CoreVideo','-framework','VideoToolbox','-o',dest],check=True)
+        for suffix,variant,sps,pps in [
+            ('','SD','2764000dac5230507ec05a8101011856bdef8080','28fe098b'),
+            ('-720p','HD','2764001fac523014016ec05a8101011856bdef8080','28fe09cb'),
+            ('-1080p','FHD','27640029ac52301e0089f97016a040404615af7be020','28fe09cb'),
+            ('-4k','UHD','27640033ac52300f0010fb016a040404615af7be02','28fe09cb'),
+        ]:
+            movie=work/f'motion{suffix}-mac001.mp4'
+            player=work/f'movie{suffix}-mac001'
+            flag=f'-DMOVIE_{variant}'
+            movie_build(work/'make-movie','-DMAKE_MOVIE',flag)
+            config=subprocess.check_output([work/'make-movie',movie],text=True).splitlines()
+            if config!=[sps,pps]:
+                raise RuntimeError(f'Unexpected {variant} AVC parameter sets: {config}')
+            movie_build(work/'check-movie','-DHOST_CHECK',flag)
+            subprocess.run([work/'check-movie',movie],check=True)
+            movie_build(player,'-target','arm64-apple-macos27.0',flag)
+            subprocess.run(['codesign','-f','-s','-','--pagesize','16384',player],check=True)
+            for item,mode in [(movie,0o644),(player,0o755)]:
+                entries=[e for e in entries if e[0]!='bin/'+item.name]
+                entries.append(('bin/'+item.name,mode,item.read_bytes()))
+        addon['write'](candidate, entries + [(name, 0o644, vpu.read_bytes())])
     # macOS CoreAudio HAL: build the signed driver bundle and stage it in the addon's /Library/Audio/Plug-Ins/HAL.
     audio = work / 'audio'
     script(root / 'device/scripts/build-sheng-audio-hal.py', audio, 'arm64e-apple-macos27.0')

@@ -141,6 +141,35 @@ extern volatile int32_t native_keyboard_stats[16] __attribute__((weak_import));
 extern volatile int32_t native_keyboard_hid_stats[6] __attribute__((weak_import));
 extern volatile uint32_t native_usb_stats[54] __attribute__((weak_import));
 extern volatile int32_t native_adsp_stats[16] __attribute__((weak_import));
+extern volatile int32_t liuqin_video_stats[7] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_clocks[4] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_smmu[9] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_domain[32] __attribute__((weak_import));
+extern volatile int32_t liuqin_video_pas[7] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_boot[9] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_hfi[8] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_avc[9] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_input[6] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_frame[7] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_output[10] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_sequence[8] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_client[3] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_job[4] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_hw[9] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_timing[7] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_flow[18] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_setup[7] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_mvs[8] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_error[8] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_alloc[8] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_return[16] __attribute__((weak_import));
+extern char liuqin_video_fw_errors[4][161] __attribute__((weak_import));
+extern char liuqin_video_debug[1025] __attribute__((weak_import));
+extern char liuqin_video_sfr[161] __attribute__((weak_import));
+extern char liuqin_video_version[97] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_power[14] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_cycle[11] __attribute__((weak_import));
+extern volatile uint32_t liuqin_video_aux[9] __attribute__((weak_import));
 extern volatile int32_t native_battery_stats[16] __attribute__((weak_import));
 extern volatile int32_t native_battery_raw[10] __attribute__((weak_import));
 extern volatile uint32_t native_board_clock[16] __attribute__((weak_import));
@@ -613,6 +642,241 @@ static size_t compose_slot(char *out, size_t cap, uint32_t slot, unsigned now, c
              &native_keyboard_hid_stats ? native_keyboard_hid_stats[5] : 0);
     at = put_line(out, at, cap, row);
 
+    if (&liuqin_video_aux) {
+        const volatile uint32_t *a = liuqin_video_aux;
+        snprintf(row, sizeof row, "[video aux] ahb/xo/sleep before=%x/%x/%x request=%x/%x/%x restore=%x/%x/%x",
+                 a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_cycle) {
+        const volatile uint32_t *v = liuqin_video_cycle;
+        snprintf(row, sizeof row, "[video cycle] stage=%u err=%u restore-err=%u on=%x/%x/%x/%x off=%x/%x/%x/%x",
+                 v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_power) {
+        const volatile uint32_t *p = liuqin_video_power;
+        snprintf(row, sizeof row, "[video power] ack=%u irq=%x status=%x err=%u ctx=%u tcr=%x",
+                 p[0], p[1], p[2], p[3], p[12], p[13]);
+        at = put_line(out, at, cap, row);
+        snprintf(row, sizeof row, "[video cc] gdsc=%x/%x clk=%x/%x rcg=%x/%x ahb=%x err=%u",
+                 p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_return && (liuqin_video_return[0] || liuqin_video_return[1])) {
+        const volatile uint32_t *r=liuqin_video_return;
+        snprintf(row,sizeof row,"[video return] reject=%u type=%u id=%u addr=%x:%08x addr_off=%u size=%u offset=%u bytes=%u pts=%x:%x flags=%x base=%x span=%u slot=%u expected=%u",
+                 r[0],r[1],r[2],r[4],r[3],r[5],r[6],r[7],r[8],r[10],r[9],r[11],r[12],r[13],r[14],r[15]);
+        at=put_line(out,at,cap,row);
+    }
+    if (&liuqin_video_alloc && liuqin_video_alloc[0]) {
+        const volatile uint32_t *a=liuqin_video_alloc;
+        snprintf(row,sizeof row,"[video alloc] bin=%u comv=%u scratch=%u surface=%u dpb=%u used=%u total=%u fwerr=%x",
+                 a[0],a[1],a[2],a[3],a[6],a[7],a[4],a[5]);
+        at=put_line(out,at,cap,row);
+    }
+    if (&liuqin_video_fw_errors) for (unsigned i=0;i<4;i++) {
+        if (!liuqin_video_fw_errors[i][0]) continue;
+        snprintf(row,sizeof row,"[video fwerr] %.160s",liuqin_video_fw_errors[i]);
+        at=put_line(out,at,cap,row);
+    }
+    if (&liuqin_video_error && (liuqin_video_error[0] || liuqin_video_error[7])) {
+        const volatile uint32_t *e = liuqin_video_error;
+        snprintf(row, sizeof row, "[video error] size=%u format=%u port=%u data=%x/%x/%x/%x debug=%u",
+                 e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]);
+        at = put_line(out, at, cap, row);
+        if (e[7] && &liuqin_video_debug) {
+            for (unsigned i=0;i<1024 && liuqin_video_debug[i];i+=128) {
+                snprintf(row, sizeof row, "[video debug] %.128s", liuqin_video_debug+i);
+                at = put_line(out, at, cap, row);
+            }
+        }
+    }
+    if (&liuqin_video_sfr && liuqin_video_sfr[0]) {
+        snprintf(row,sizeof row,"[video sfr] %.160s",liuqin_video_sfr);
+        at=put_line(out,at,cap,row);
+    }
+    if (&liuqin_video_mvs) {
+        const volatile uint32_t *m=liuqin_video_mvs;
+        snprintf(row,sizeof row,"[video mvs] stage=%u mode=%x l=%x cfg=%x div=%x/%x active=%x/%x",
+                 m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7]);
+        at=put_line(out,at,cap,row);
+    }
+    if (&liuqin_video_setup) {
+        const volatile uint32_t *v=liuqin_video_setup;
+        snprintf(row,sizeof row,"[video setup] alloc_us=%u zero_us=%u ranges_us=%u build_us=%u reserve=%u arena=%u step=%u",v[0],v[1],v[2],v[3],v[4],v[5],v[6]);
+        at=put_line(out,at,cap,row);
+    }
+    if (&liuqin_video_flow) {
+        const volatile uint32_t *v=liuqin_video_flow;
+        snprintf(row,sizeof row,"[video codec] hfi=%u depth=%u psc_depth=%x stride=%u samples=%u",
+                 v[14],v[15],v[16],v[17],v[17]/(v[15]==10?2u:1u));
+        at=put_line(out,at,cap,row);
+        snprintf(row,sizeof row,"[video flow] sid=%u windows=%u dma=%u room=%u drains=%u continued=%u order=%u y=%u..%u",
+                 v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8]);
+        at=put_line(out,at,cap,row);
+        snprintf(row,sizeof row,"[video drain] sent=%u ack=%u last=%u resumed=%u input_resume_acks=%u",
+                 v[9],v[10],v[11],v[12],v[13]);
+        at=put_line(out,at,cap,row);
+    }
+    if (&liuqin_video_timing) {
+        const volatile uint32_t *t=liuqin_video_timing;
+        snprintf(row,sizeof row,"[video timing] sid=%u first_ms=%u last_ms=%u elapsed_ms=%u stalled_ms=%u",
+                 t[0],t[1],t[2],t[3],t[4]);
+        at=put_line(out,at,cap,row);
+    }
+    if (&liuqin_video_hw) {
+        const volatile uint32_t *w = liuqin_video_hw;
+        snprintf(row, sizeof row, "[video hw] clk=%x/%x power=%x/%x irq=%x clears=%u read=%u ctrl=%x mask=%x",
+                 w[0], w[1], w[2], w[6], w[3], w[4], w[5], w[7], w[8]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_job) {
+        extern volatile uint32_t vt_paravirt_stage, vt_paravirt_opens, vt_paravirt_messages;
+        extern volatile uint32_t vt_host_frames_in, vt_host_frames_out, vt_host_errors, vt_host_error_stage;
+        extern volatile int32_t vt_host_error_value;
+        snprintf(row,sizeof row,"[video vt] stage=%u opens=%u msgs=%u in=%u out=%u errors=%u last=%u:%d",
+                 vt_paravirt_stage,vt_paravirt_opens,vt_paravirt_messages,vt_host_frames_in,vt_host_frames_out,
+                 vt_host_errors,vt_host_error_stage,vt_host_error_value);
+        at = put_line(out, at, cap, row);
+        const volatile uint32_t *j = liuqin_video_job;
+        extern volatile uint32_t vt_paravirt_sent, vt_paravirt_dropped, vt_paravirt_closes, vt_host_trace_count;
+        extern char vt_host_trace[64][112];
+        extern volatile uint32_t vt_host_unknown, vt_host_last_unknown;
+        extern volatile uint32_t vt_host_dcap[4];
+        extern volatile uint32_t vt_host_frames_dropped, vt_host_frames_skipped;
+        extern volatile uint32_t vt_host_latency[6];
+        extern volatile uint32_t vt_host_pool[5];
+        snprintf(row,sizeof row,"[video pool] checked=%u layout=%u walks=%u usable=%u runs=%u",
+                 vt_host_pool[0],vt_host_pool[1],vt_host_pool[2],vt_host_pool[3],vt_host_pool[4]);
+        at=put_line(out,at,cap,row);
+        snprintf(row,sizeof row,"[video latency] single=%u over8=%u over16=%u over33=%u refill16=%u refill33=%u",
+                 vt_host_latency[0],vt_host_latency[1],vt_host_latency[2],vt_host_latency[3],
+                 vt_host_latency[4],vt_host_latency[5]);
+        at=put_line(out,at,cap,row);
+        snprintf(row,sizeof row,"[video frames] dropped=%u skipped=%u",
+                 vt_host_frames_dropped,vt_host_frames_skipped);
+        at=put_line(out,at,cap,row);
+        snprintf(row,sizeof row,"[video dcap] queries=%u hevc=%u last=%08x type=%08x",
+                 vt_host_dcap[0],vt_host_dcap[1],vt_host_dcap[2],vt_host_dcap[3]);
+        at=put_line(out,at,cap,row);
+        snprintf(row,sizeof row,"[video transport] sent=%u dropped=%u closes=%u unknown=%u last=%08x",
+                 vt_paravirt_sent,vt_paravirt_dropped,vt_paravirt_closes,vt_host_unknown,vt_host_last_unknown);
+        at = put_line(out, at, cap, row);
+        const uint32_t ntrace = vt_host_trace_count;
+        for (uint32_t i=ntrace>14?ntrace-14:0;i<ntrace;i++) {
+            snprintf(row,sizeof row,"[video vt log] %u %.110s",i,vt_host_trace[i%64]);
+            at = put_line(out, at, cap, row);
+        }
+        snprintf(row, sizeof row, "[video job] stage=%u err=%u delivered=%u sessions=%u", j[0], j[1], j[2], j[3]);
+        at = put_line(out, at, cap, row);
+        if (j[0] && freq && &native_legacy_swap_accepted_count) {
+            static uint32_t previous, lastStage, minAvailable;
+            static uint64_t changed, stageChanged;
+            const uint64_t tick = log_ticks();
+            const uint32_t swaps = native_legacy_swap_accepted_count, stage = j[0];
+            const uint32_t available = memorystatus_available_pages;
+            if (!changed || swaps != previous) { changed = tick; previous = swaps; }
+            if (!stageChanged || stage != lastStage) {
+                stageChanged = tick;
+                lastStage = stage;
+                minAvailable = available;
+            }
+            if (available < minAvailable) minAvailable = available;
+            snprintf(row, sizeof row, "[video desktop] stage=%u age_ms=%llu swaps=%u unchanged_ms=%llu min_available_pages=%u",
+                     stage, (tick-stageChanged)*1000ULL/freq, swaps, (tick-changed)*1000ULL/freq, minAvailable);
+            at = put_line(out, at, cap, row);
+        }
+    }
+    if (&liuqin_video_client) {
+        const volatile uint32_t *v = liuqin_video_client;
+        snprintf(row, sizeof row, "[video client] publish=%u open=%u map=%u", v[0], v[1], v[2]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_sequence) {
+        const volatile uint32_t *s = liuqin_video_sequence;
+        snprintf(row, sizeof row, "[video seq] frames=%u copied=%x pts=%x pts_bad=%u y=%u/%u/%u/%u",
+                 s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_output) {
+        const volatile uint32_t *o = liuqin_video_output;
+        snprintf(row, sizeof row, "[video raw] stage=%u start=%u stop=%u returned=%x bytes=%u idx=%u y=%u uv=%u recycled=%u complete=%u",
+                 o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7], o[8], o[9]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_frame) {
+        const volatile uint32_t *f = liuqin_video_frame;
+        snprintf(row, sizeof row, "[video frame] bytes=%u psc=%u size=%ux%u min-out=%u returned=%u remaining=%u flags=%x",
+                 f[0], f[1], f[2] >> 16, f[2] & 65535, f[3], f[4], f[5], f[6]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_input) {
+        const volatile uint32_t *p = liuqin_video_input;
+        snprintf(row, sizeof row, "[video input] stage=%u start=%u stop=%u type=%x flags=%x packet=%u",
+                 p[0], p[1], p[2], p[3], p[4], p[5]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_avc) {
+        const volatile uint32_t *a = liuqin_video_avc;
+        snprintf(row, sizeof row, "[video avc] stage=%u err=%u cmd-read=%u msg-write=%u type=%x flags=%x open=%u close=%u sid=%u",
+                 a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_hfi) {
+        const volatile uint32_t *h = liuqin_video_hfi;
+        snprintf(row, sizeof row, "[video hfi] stage=%u err=%u cmd-read=%u msg-write=%u type=%x flags=%x init=%u version=%u",
+                 h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        at = put_line(out, at, cap, row);
+        if (h[7] && &liuqin_video_version) {
+            snprintf(row, sizeof row, "[video fw] %.96s", liuqin_video_version);
+            at = put_line(out, at, cap, row);
+        }
+    }
+    if (&liuqin_video_boot) {
+        const volatile uint32_t *b = liuqin_video_boot;
+        snprintf(row, sizeof row, "[video boot] stage=%u err=%u cp=%d/%d before=%x qtbl=%x status=%x polls=%u fsr=%x",
+                 b[0], b[1], (int)b[2], (int)b[3], b[4], b[5], b[6], b[7], b[8]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_pas) {
+        const volatile int32_t *p = liuqin_video_pas;
+        snprintf(row, sizeof row, "[video pas] stage=%d err=%d scm=%d/%d shutdown=%d result=%d/%d",
+                 p[0], p[1], p[2], p[3], p[6], p[4], p[5]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_domain) {
+        const volatile uint32_t *d = liuqin_video_domain;
+        snprintf(row, sizeof row, "[video rpmh] mmcx=%x/%u mxc=%x/%u mm1=%x db-err=%u",
+                 d[0], d[1], d[2], d[3], d[4], d[6]);
+        at = put_line(out, at, cap, row);
+        snprintf(row, sizeof row, "[video tables] ranges=%u tables=%u leaves=%u build=%u err=%u",
+                 d[7], d[8], d[9], d[10], d[11]);
+        at = put_line(out, at, cap, row);
+        snprintf(row, sizeof row, "[video ctx] err=%u bank=%u phase=%u sctlr=%x ttbr0=%x/%08x slots=%u/%u active=%u",
+                 d[12], d[13], d[14], d[15], d[20], d[16], d[17], d[18], d[19]);
+        at = put_line(out, at, cap, row);
+        snprintf(row, sizeof row, "[video route] id0=%x before=%x/%x/%x program=%u observe=%u rollback=%u",
+                 d[24], d[21], d[22], d[23], d[25], d[26], d[27]);
+        at = put_line(out, at, cap, row);
+        snprintf(row, sizeof row, "[video banks] reserved=%x enabled=%x config=%x fsr=%x",
+                 d[28], d[29], d[30], d[31]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_smmu && &liuqin_video_clocks) {
+        const volatile uint32_t *s = liuqin_video_smmu, *c = liuqin_video_clocks;
+        snprintf(row, sizeof row, "[video smmu] id=%x/%x/%x free=%u ns=%u/%x pixel=%u/%x err=%u",
+                 s[0], s[1], s[2], s[3], s[4], s[6], s[5], s[7], s[8]);
+        at = put_line(out, at, cap, row);
+        snprintf(row, sizeof row, "[video gcc] vote=%x/%x restore=%x/%x", c[0], c[1], c[2], c[3]);
+        at = put_line(out, at, cap, row);
+    }
+    if (&liuqin_video_stats) {
+        snprintf(row, sizeof row, "[video] mdt-stage=%d err=%d metadata=%d span=%d gcc-ahb=0x%x axi0=0x%x map-err=%d",
+                 liuqin_video_stats[0], liuqin_video_stats[1], liuqin_video_stats[2], liuqin_video_stats[3],
+                 (unsigned)liuqin_video_stats[4], (unsigned)liuqin_video_stats[5], liuqin_video_stats[6]);
+        at = put_line(out, at, cap, row);
+    }
     snprintf(row, sizeof row,
              "[io] usb=%d/id=0x%x/smmu=0x%x/rep=0x%x/pwr=%u adsp=%d/err=%d/fw=%d/ch=0x%x bat=%d/%d%%/mv=%d/ma=%d rtc=0x%x/%u",
              &native_usb_stats ? (int32_t)native_usb_stats[0] : 0,

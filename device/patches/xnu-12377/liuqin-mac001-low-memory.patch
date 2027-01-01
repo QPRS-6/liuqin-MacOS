@@ -1,0 +1,202 @@
+--- a/osfmk/arm/pmap/pmap_data.h
++++ b/osfmk/arm/pmap/pmap_data.h
+@@ -72,6 +72,27 @@
+ extern pmap_paddr_t vm_outside_first_phys, vm_outside_last_phys;
+ extern unsigned int vm_outside_first_index;
+ extern uint64_t *vm_outside_valid;
++/* High outside indexes stay stable. Low runs are packed after the high
++ * aperture, not indexed by their distance from the high DRAM bank. */
++extern pmap_paddr_t liuqin_low_pa[8], liuqin_low_len[8], liuqin_low_bytes;
++
++static inline unsigned int
++liuqin_outside_page(pmap_paddr_t pa)
++{
++	if (pa >= vm_outside_first_phys && pa < vm_outside_last_phys) {
++		return (unsigned int)atop(pa - vm_outside_first_phys);
++	}
++	if (liuqin_low_bytes) {
++		pmap_paddr_t offset = vm_outside_last_phys - vm_outside_first_phys;
++		for (unsigned int i = 0; i < 8; i++) {
++			if (pa >= liuqin_low_pa[i] && pa - liuqin_low_pa[i] < liuqin_low_len[i]) {
++				return (unsigned int)atop(offset + pa - liuqin_low_pa[i]);
++			}
++			offset += liuqin_low_len[i];
++		}
++	}
++	return ~0u;
++}
+ 
+ /**
+  * Return whether the given address represents a kernel-managed physical page.
+@@ -88,10 +109,10 @@
+ 	if (__probable(pa >= vm_first_phys)) {
+ 		return pa < vm_last_phys;
+ 	}
+-	if ((pa < vm_outside_first_phys) || (pa >= vm_outside_last_phys)) {
++	const unsigned int page = liuqin_outside_page(pa);
++	if (page == ~0u) {
+ 		return false;
+ 	}
+-	const unsigned int page = (unsigned int)atop(pa - vm_outside_first_phys);
+ 	return (os_atomic_load(&vm_outside_valid[page / 64], relaxed) >> (page % 64)) & 1;
+ }
+ 
+@@ -119,7 +140,7 @@
+ 	if (__probable(pa >= vm_first_phys)) {
+ 		return (unsigned int)atop(pa - vm_first_phys);
+ 	}
+-	return vm_outside_first_index + (unsigned int)atop(pa - vm_outside_first_phys);
++	return vm_outside_first_index + liuqin_outside_page(pa);
+ }
+ 
+ /**
+@@ -133,7 +154,18 @@
+ 	if (__probable(pai < vm_outside_first_index)) {
+ 		return vm_first_phys + ((pmap_paddr_t)pai << PAGE_SHIFT);
+ 	}
+-	return vm_outside_first_phys + ((pmap_paddr_t)(pai - vm_outside_first_index) << PAGE_SHIFT);
++	pmap_paddr_t offset = (pmap_paddr_t)(pai - vm_outside_first_index) << PAGE_SHIFT;
++	if (offset < vm_outside_last_phys - vm_outside_first_phys) {
++		return vm_outside_first_phys + offset;
++	}
++	offset -= vm_outside_last_phys - vm_outside_first_phys;
++	for (unsigned int i = 0; i < 8; i++) {
++		if (offset < liuqin_low_len[i]) {
++			return liuqin_low_pa[i] + offset;
++		}
++		offset -= liuqin_low_len[i];
++	}
++	return ~(pmap_paddr_t)0;
+ }
+ 
+ /* See the definition of pv_head_table for more information. */
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -2955,7 +2955,7 @@
+ 	 *	pmap_expand().
+ 	 */
+ 	/* A page's offset in the object is its index in the per-page tables: the span's pages, then those outside it. */
+-	_vm_object_allocate(mem_size + (vm_outside_last_phys - vm_outside_first_phys), pmap_object, VM_MAP_SERIAL_SPECIAL);
++	_vm_object_allocate(mem_size + (vm_outside_last_phys - vm_outside_first_phys) + liuqin_low_bytes, pmap_object, VM_MAP_SERIAL_SPECIAL);
+ 	pmap_object->copy_strategy = MEMORY_OBJECT_COPY_NONE;
+ 
+ 	/*
+@@ -7980,10 +7980,10 @@
+ {
+ 	const pmap_paddr_t pa = ptoa(pn);
+ 
+-	if ((pa < vm_outside_first_phys) || (pa >= vm_outside_last_phys)) {
++	const unsigned int page = liuqin_outside_page(pa);
++	if (page == ~0u) {
+ 		return KERN_INVALID_ARGUMENT;
+ 	}
+-	const unsigned int page = (unsigned int)atop(pa - vm_outside_first_phys);
+ 	const uint64_t bit = 1ULL << (page % 64);
+ 	if (os_atomic_load(&vm_outside_valid[page / 64], relaxed) & bit) {
+ 		return KERN_ALREADY_IN_SET;
+--- a/osfmk/arm/pmap/pmap_data.c
++++ b/osfmk/arm/pmap/pmap_data.c
+@@ -636,7 +636,7 @@
+ 
+ 	/* Number of VM pages that span all of kernel-managed memory, then those of the memory outside the span. */
+ 	extern pmap_paddr_t arm_vm_outside_base, arm_vm_outside_end;
+-	const unsigned int outside_pages = (unsigned int)atop(arm_vm_outside_end - arm_vm_outside_base);
++	const unsigned int outside_pages = (unsigned int)atop(arm_vm_outside_end - arm_vm_outside_base + liuqin_low_bytes);
+ 	unsigned int npages = (unsigned int)atop(mem_size) + outside_pages;
+ 	const vm_size_t outside_valid_size = ((outside_pages + 63) / 64) * sizeof(uint64_t);
+ 
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -393,6 +393,9 @@
+  */
+ #define ARM_VM_OUTSIDE_RANGES 16
+ SECURITY_READ_ONLY_LATE(pmap_paddr_t)                   arm_vm_outside_base;
++SECURITY_READ_ONLY_LATE(pmap_paddr_t)                   liuqin_low_pa[8];
++SECURITY_READ_ONLY_LATE(pmap_paddr_t)                   liuqin_low_len[8];
++SECURITY_READ_ONLY_LATE(pmap_paddr_t)                   liuqin_low_bytes;
+ SECURITY_READ_ONLY_LATE(pmap_paddr_t)                   arm_vm_outside_end;
+ SECURITY_READ_ONLY_LATE(vm_map_address_t)               arm_vm_outside_va;
+ SECURITY_READ_ONLY_LATE(vm_map_address_t)               arm_vm_outside_va_end;
+@@ -419,7 +422,7 @@
+ #if HAS_MTE
+ #define PTOV_TABLE_SIZE 9
+ #else /* HAS_MTE */
+-#define PTOV_TABLE_SIZE 8
++#define PTOV_TABLE_SIZE 12
+ #endif /* HAS_MTE */
+ 
+ SECURITY_READ_ONLY_LATE(static ptov_table_entry)        ptov_table[PTOV_TABLE_SIZE];
+@@ -701,6 +704,34 @@
+ 	}
+ 	arm_vm_outside_base = low;
+ 	arm_vm_outside_end = high;
++	/* Only the liuqin 8G shim supplies these live-checked grants. Never
++	 * merge the TrustZone hole between them into a PTOV entry. */
++	if (low == 0x800000000ULL && gPhysBase == 0x840000000ULL &&
++	    SecureDTGetProperty(chosen, "liuqin-low-runs", (void const **)&pairs, &pairs_size) == kSuccess &&
++	    pairs_size >= 32 && pairs_size <= 128 && !(pairs_size % 16) && !reserved_size) {
++		for (unsigned int i = 0; i < pairs_size / 16; ++i) {
++			if (!arm_vm_outside_pair(pairs, pairs_size, i, &base, &end) ||
++			    end <= base || (i >= 2 && ((base | end) & 0x1fffffULL)) ||
++			    base < gDramBase || arm_vm_outside_count >= ARM_VM_OUTSIDE_RANGES) {
++				continue;
++			}
++			if ((i == 0 && (base != 0xe5700000ULL || end != 0xe8800000ULL)) ||
++			    (i == 1 && (base != 0xf1400000ULL || end != 0xf8000000ULL)) ||
++			    ((i == 2 || i == 3) && (base < 0xa8000000ULL || end > 0xb8000000ULL)) ||
++			    (i == 3 && (!liuqin_low_len[2] || (base < liuqin_low_pa[2] + liuqin_low_len[2] &&
++			    end > liuqin_low_pa[2]))) ||
++			    (i == 4 && (base < 0xc0000000ULL || end > 0xd5c00000ULL)) ||
++			    (i == 5 && (base != 0xa4000000ULL || end != 0xa6000000ULL)) ||
++			    (i == 6 && (base != 0xbac00000ULL || end != 0xbb000000ULL)) ||
++			    (i == 7 && (base != 0x8bc00000ULL || end != 0x9ee00000ULL))) {
++				continue;
++			}
++			arm_vm_outside_add(base, end, NULL, 0, 0);
++			liuqin_low_pa[i] = base;
++			liuqin_low_len[i] = end - base;
++			liuqin_low_bytes += end - base;
++		}
++	}
+ }
+ 
+ /* The runs of memory outside the span, in the order the loader listed them; false past the last. */
+@@ -2004,6 +2035,20 @@
+ 		temp_ptov_table[ptov_index].va = arm_vm_outside_va;
+ 		temp_ptov_table[ptov_index].len = arm_vm_outside_end - arm_vm_outside_base;
+ 		++ptov_index;
++		vm_map_address_t next_va = arm_vm_outside_va + (arm_vm_outside_end - arm_vm_outside_base);
++		for (unsigned int i = 0; i < 8; ++i) {
++			if (!liuqin_low_len[i]) {
++				continue;
++			}
++			if (ptov_index >= PTOV_TABLE_SIZE) {
++				panic("liuqin low memory PTOV capacity");
++			}
++			temp_ptov_table[ptov_index].pa = liuqin_low_pa[i];
++			temp_ptov_table[ptov_index].va = next_va;
++			temp_ptov_table[ptov_index].len = liuqin_low_len[i];
++			next_va += liuqin_low_len[i];
++			++ptov_index;
++		}
+ 	}
+ 
+ 	// Sort in descending order of segment length.  LUT traversal is linear, so largest (most likely used)
+@@ -2254,13 +2299,14 @@
+-	static_memory_end = physmap_base + mem_size + (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE); // worst possible case for block alignment
+-	physmap_end = physmap_base + real_phys_size + (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE);
++	/* Additional outside entries live below the static region; keep its original padding. */
++	static_memory_end = physmap_base + mem_size + (8 * ARM_TT_TWIG_SIZE);
++	physmap_end = physmap_base + real_phys_size + (8 * ARM_TT_TWIG_SIZE);
+ 	arm_vm_outside_init();
+ 	if (arm_vm_outside_end != 0) {
+ 		/*
+ 		 * Leave 4 GiB below the static region. With 16K pages an L1 entry spans 64 GiB;
+ 		 * the page-mapped aperture needs only twig alignment, matching arm_vm_outside_init.
+ 		 */
+ 		const vm_map_address_t under = (gVirtBase & ~((vm_map_address_t)ARM_TT_L1_OFFMASK)) - ((vm_map_address_t)4 << 30);
+-		const vm_map_size_t length = arm_vm_outside_end - arm_vm_outside_base;
++		const vm_map_size_t length = arm_vm_outside_end - arm_vm_outside_base + liuqin_low_bytes;
+ 
+ 		arm_vm_outside_va = under - (ARM_TT_L1_SIZE > ((vm_map_size_t)4 << 30) ? ROUND_TWIG(length) : ROUND_L1(length));
+ 		arm_vm_outside_va_end = arm_vm_outside_va + length;

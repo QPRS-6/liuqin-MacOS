@@ -192,6 +192,7 @@ text_fixups = [
   "dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5",
 ]
 kernel_args = [
+  "-v",
   "debug=0x14e",
   "kt_fixed_zones=120",
   "zlog=kalloc.type.var.4096",
